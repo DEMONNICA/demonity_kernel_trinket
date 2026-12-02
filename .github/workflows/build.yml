@@ -13,6 +13,9 @@ on:
           - BakaSU-SUSFS
           - XXKSU-SUSFS
           - ALL
+      version:
+        description: "Versi kernel (tampil di nama kernel dan zip)"
+        default: "v6.6.6.1"
       device:
         description: "Device (mitrinket = Redmi Note 8/8T + Mi A3)"
         type: choice
@@ -62,6 +65,25 @@ jobs:
           ref: floppy-unity
           fetch-depth: 1
 
+      - name: Rename kernel to DEMONITY
+        run: |
+          grep -rIl "LOCALVERSION" build arch/arm64/configs 2>/dev/null | xargs -r sed -i '/LOCALVERSION/ s/Floppy/DEMONITY/g'
+          grep -rIl -- "-Floppy-" build 2>/dev/null | xargs -r sed -i 's/-Floppy-/-DEMONITY-/g'
+          sed -i 's/^FK_VER=.*/FK_VER="${{ inputs.version }}"/' build/ckbuild.sh
+          grep -n '^FK_VER=' build/ckbuild.sh
+          echo "=== baris LOCALVERSION / Floppy di build/ ==="
+          grep -rIn "LOCALVERSION\|Floppy" build | head -40 || true
+
+      - name: Use DEMONITY installer (AnyKernel3 fork)
+        run: |
+          NEW="https://github.com/DEMONNICA/AnyKernel3-trinket"
+          sed -i "s#^AK3_URL=.*#AK3_URL=\"$NEW\"#" build/ckbuild.sh
+          grep -rIl "AnyKernel3" build 2>/dev/null | xargs -r sed -i \
+            -e "s#https://github.com/Flopster101/AnyKernel3[A-Za-z0-9._-]*#$NEW#g" \
+            -e "s#https://github.com/FlopKernel-Series/AnyKernel3-trinket#$NEW#g"
+          echo "=== baris AnyKernel3 / AK3 di build/ ==="
+          grep -rIn "AK3_URL\|AK3_BRANCH\|AnyKernel3" build | head -30 || true
+
       - name: Build (ckbuild.sh)
         run: |
           echo 0 > ../chat
@@ -89,10 +111,16 @@ jobs:
           done
           ls -la build/*.zip
 
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - name: Upload kernel zip
+        uses: actions/upload-artifact@v7
         with:
-          name: DEMONITY-${{ matrix.variant }}-${{ inputs.device }}
-          path: |
-            build/DEMONITY_*.zip
-            build.log
+          path: build/DEMONITY_*.zip
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: log-${{ matrix.variant }}-${{ inputs.device }}
+          path: build.log
