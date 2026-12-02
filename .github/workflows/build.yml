@@ -1,0 +1,98 @@
+name: Build DEMONITY Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: "Varian build"
+        type: choice
+        default: "Vanilla"
+        options:
+          - Vanilla
+          - KSUNext-SUSFS
+          - BakaSU-SUSFS
+          - XXKSU-SUSFS
+          - ALL
+      device:
+        description: "Device (mitrinket = Redmi Note 8/8T + Mi A3)"
+        type: choice
+        default: "mitrinket"
+        options:
+          - mitrinket
+          - ginkgo
+          - laurel_sprout
+
+jobs:
+  prep:
+    runs-on: ubuntu-22.04
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        run: |
+          if [ "${{ inputs.variant }}" = "ALL" ]; then
+            echo 'matrix=["Vanilla","KSUNext-SUSFS","BakaSU-SUSFS","XXKSU-SUSFS"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'matrix=["${{ inputs.variant }}"]' >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: prep
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.prep.outputs.matrix) }}
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+          df -h /
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev ccache cpio \
+            zip curl git lz4 xz-utils python3 build-essential \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: floppy-unity
+          fetch-depth: 1
+
+      - name: Build (ckbuild.sh)
+        run: |
+          echo 0 > ../chat
+          echo 0 > ../chat_test
+          echo 0 > ../bot_token
+
+          export KBUILD_BUILD_USER=DEMONITY
+          export KBUILD_BUILD_HOST=DEMONITY-CI
+
+          case "${{ matrix.variant }}" in
+            Vanilla)        ARG="" ;;
+            KSUNext-SUSFS)  ARG="k" ;;
+            BakaSU-SUSFS)   ARG="s" ;;
+            XXKSU-SUSFS)    ARG="x" ;;
+          esac
+
+          chmod +x build/ckbuild.sh
+          bash build/ckbuild.sh "${{ inputs.device }}" $ARG 2>&1 | tee build.log
+          ls -la build/*.zip
+
+      - name: Rename zip to DEMONITY
+        run: |
+          for f in build/Floppy_*.zip; do
+            mv "$f" "build/$(basename "$f" | sed 's/^Floppy_/DEMONITY_/')"
+          done
+          ls -la build/*.zip
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DEMONITY-${{ matrix.variant }}-${{ inputs.device }}
+          path: |
+            build/DEMONITY_*.zip
+            build.log
