@@ -111,6 +111,47 @@ jobs:
           done
           ls -la build/*.zip
 
+      - name: Send to Telegram
+        if: success()
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -z "$TG_TOKEN" ] || [ -z "$TG_CHAT" ]; then
+            echo "Secret Telegram belum diisi, dilewati."
+            exit 0
+          fi
+          ZIP=$(ls build/DEMONITY_*.zip | head -1)
+          MD5=$(md5sum "$ZIP" | cut -d' ' -f1)
+          SIZE=$(du -h "$ZIP" | cut -f1)
+          KVER=$(awk '/^VERSION =/{v=$3} /^PATCHLEVEL =/{p=$3} /^SUBLEVEL =/{s=$3} END{print v"."p"."s}' Makefile)
+          COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "-")
+          CLANG=$(grep -m1 -io 'clang version [0-9.]*' build.log || echo "-")
+          case "${{ matrix.variant }}" in
+            Vanilla)        ROOT="Tanpa root"; SUSFS="Tidak" ;;
+            KSUNext-SUSFS)  ROOT="KernelSU-Next"; SUSFS="Ya" ;;
+            BakaSU-SUSFS)   ROOT="BakaSU"; SUSFS="Ya" ;;
+            XXKSU-SUSFS)    ROOT="XXKSU"; SUSFS="Ya" ;;
+            *)              ROOT="-"; SUSFS="-" ;;
+          esac
+          CAPTION=$(printf 'DEMONITY Kernel\n\nKernel: Linux %s\nBase: FloppyKernel (@Flopster101)\nSource: floppy-unity @ %s\nAndroid: 10-16\nCompiler: %s\n\nRoot manager: %s\nSUSFS: %s\n\nDevice: %s\nVarian: %s\nVersi: %s\n\nUkuran: %s\nMD5: %s\nTanggal: %s' \
+            "$KVER" "$COMMIT" "$CLANG" "$ROOT" "$SUSFS" "${{ inputs.device }}" "${{ matrix.variant }}" "${{ inputs.version }}" "$SIZE" "$MD5" "$(date -u '+%Y-%m-%d %H:%M UTC')")
+          curl -sS --fail -o /dev/null \
+            -F chat_id="$TG_CHAT" -F document=@"$ZIP" -F caption="$CAPTION" \
+            "https://api.telegram.org/bot${TG_TOKEN}/sendDocument"
+
+      - name: Notify Telegram on failure
+        if: failure()
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT" ] || exit 0
+          curl -sS -o /dev/null \
+            -d chat_id="$TG_CHAT" \
+            --data-urlencode text="Build DEMONITY GAGAL: ${{ matrix.variant }} / ${{ inputs.device }}. Cek log di GitHub Actions." \
+            "https://api.telegram.org/bot${TG_TOKEN}/sendMessage"
+
       - name: Upload kernel zip
         uses: actions/upload-artifact@v7
         with:
@@ -123,4 +164,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: log-${{ matrix.variant }}-${{ inputs.device }}
+         
           path: build.log
