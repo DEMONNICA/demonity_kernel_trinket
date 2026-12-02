@@ -129,6 +129,7 @@ jobs:
         env:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TG_THREAD: ${{ secrets.TELEGRAM_THREAD_ID }}
         run: |
           if [ -z "$TG_TOKEN" ] || [ -z "$TG_CHAT" ]; then
             echo "Secret Telegram belum diisi, dilewati."
@@ -149,8 +150,10 @@ jobs:
           esac
           CAPTION=$(printf 'DEMONITY Kernel\n\nKernel: Linux %s\nBase: FloppyKernel (@Flopster101)\nSource: floppy-unity @ %s\nAndroid: 10-16\nCompiler: %s\n\nRoot manager: %s\nSUSFS: %s\n\nDevice: %s\nVariant: %s\nVersion: %s\n\nSize: %s\nMD5: %s\nDate: %s' \
             "$KVER" "$COMMIT" "$CLANG" "$ROOT" "$SUSFS" "${{ inputs.device }}" "${{ matrix.variant }}" "${{ inputs.version }}" "$SIZE" "$MD5" "$(date -u '+%Y-%m-%d %H:%M UTC')")
+          THREAD=()
+          if [ -n "$TG_THREAD" ]; then THREAD=(-F message_thread_id="$TG_THREAD"); fi
           curl -sS --fail -o /dev/null \
-            -F chat_id="$TG_CHAT" -F document=@"$ZIP" -F caption="$CAPTION" \
+            -F chat_id="$TG_CHAT" "${THREAD[@]}" -F document=@"$ZIP" -F caption="$CAPTION" \
             "https://api.telegram.org/bot${TG_TOKEN}/sendDocument"
 
       - name: Notify Telegram on failure
@@ -158,10 +161,13 @@ jobs:
         env:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TG_THREAD: ${{ secrets.TELEGRAM_THREAD_ID }}
         run: |
           [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT" ] || exit 0
+          THREAD=()
+          if [ -n "$TG_THREAD" ]; then THREAD=(-d message_thread_id="$TG_THREAD"); fi
           curl -sS -o /dev/null \
-            -d chat_id="$TG_CHAT" \
+            -d chat_id="$TG_CHAT" "${THREAD[@]}" \
             --data-urlencode text="DEMONITY build FAILED: ${{ matrix.variant }} / ${{ inputs.device }}. Check the log in GitHub Actions." \
             "https://api.telegram.org/bot${TG_TOKEN}/sendMessage"
 
