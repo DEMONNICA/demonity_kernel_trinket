@@ -101,7 +101,20 @@ jobs:
           esac
 
           chmod +x build/ckbuild.sh
-          bash build/ckbuild.sh "${{ inputs.device }}" $ARG 2>&1 | tee build.log
+          for attempt in 1 2 3; do
+            rm -f build/*.zip
+            bash build/ckbuild.sh "${{ inputs.device }}" $ARG 2>&1 | tee build.log || true
+            if ls build/*.zip >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$attempt" -lt 3 ] && grep -qE "not in gzip format|Error is not recoverable" build.log; then
+              echo "Download toolchain gagal, mengulang (percobaan $attempt)..."
+              rm -rf ../toolchains
+              sleep 20
+            else
+              break
+            fi
+          done
           ls -la build/*.zip
 
       - name: Rename zip to DEMONITY
