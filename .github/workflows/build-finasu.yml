@@ -1,0 +1,84 @@
+name: Build FinaSU Ginkgo (test)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+          df -h /
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev ccache cpio \
+            zip curl git lz4 xz-utils python3 build-essential \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: floppy-unity
+          fetch-depth: 1
+
+      - name: Rename kernel
+        run: |
+          grep -rIl "LOCALVERSION" build arch/arm64/configs 2>/dev/null | xargs -r sed -i '/LOCALVERSION/ s/Floppy/FINASU/g'
+          grep -rIl -- "-Floppy-" build 2>/dev/null | xargs -r sed -i 's/-Floppy-/-FINASU-/g'
+          sed -i 's/^FK_VER=.*/FK_VER="finasu-test"/' build/ckbuild.sh
+
+      - name: Use DEMONITY installer (AnyKernel3 fork)
+        run: |
+          NEW="https://github.com/DEMONNICA/AnyKernel3-trinket"
+          sed -i "s#^AK3_URL=.*#AK3_URL=\"$NEW\"#" build/ckbuild.sh
+
+      - name: Integrate FinaSU (hanya di server, tidak di-commit)
+        run: |
+          echo "=== cek: apakah sudah ada KSU lain? ==="
+          grep -rn "CONFIG_KSU" arch/arm64/configs | head || true
+          ls drivers | grep -i -E "kernelsu|ksu" || echo "tidak ada KSU lain di drivers"
+
+          git clone --depth=1 https://github.com/LyraVoid/FinaSU /tmp/finasu
+          mkdir -p drivers/kernelsu
+          cp -r /tmp/finasu/kernel/. drivers/kernelsu/
+          ls drivers/kernelsu
+
+          echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+
+          tail -n1 drivers/Kconfig | grep -q '^endmenu' || { echo "drivers/Kconfig tidak berakhir dengan endmenu"; tail -n5 drivers/Kconfig; exit 1; }
+          sed -i '$i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+
+          echo "=== defconfig yang diubah ==="
+          for f in $(find arch/arm64/configs \( -iname '*ginkgo*' -o -iname '*trinket*' \)); do
+            echo "$f"
+            printf '\nCONFIG_KPROBES=y\nCONFIG_KPROBE_EVENTS=y\nCONFIG_KSU=y\n' >> "$f"
+          done
+
+      - name: Build (ckbuild.sh)
+        run: |
+          echo 0 > ../chat
+          echo 0 > ../chat_test
+          echo 0 > ../bot_token
+          export KBUILD_BUILD_USER=FINASU
+          export KBUILD_BUILD_HOST=FINASU-CI
+          chmod +x build/ckbuild.sh
+          bash build/ckbuild.sh ginkgo 2>&1 | tee build.log || true
+          ls -la build/*.zip
+
+      - name: Upload kernel zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: FinaSU-ginkgo-test
+          path: build/*.zip
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
