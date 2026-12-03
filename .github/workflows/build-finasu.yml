@@ -36,7 +36,7 @@ jobs:
           NEW="https://github.com/DEMONNICA/AnyKernel3-trinket"
           sed -i "s#^AK3_URL=.*#AK3_URL=\"$NEW\"#" build/ckbuild.sh
 
-      - name: Integrate FinaSU (hanya di server, tidak di-commit)
+      - name: Integrate FinaSU (server only, not committed)
         run: |
           echo "=== cek: apakah sudah ada KSU lain? ==="
           grep -rn "CONFIG_KSU" arch/arm64/configs | head || true
@@ -45,7 +45,25 @@ jobs:
           git clone --depth=1 https://github.com/LyraVoid/FinaSU /tmp/finasu
           mkdir -p drivers/kernelsu
           cp -r /tmp/finasu/kernel/. drivers/kernelsu/
-          ls drivers/kernelsu
+
+          echo "=== lokasi netisolate.h di FinaSU ==="
+          find /tmp/finasu -name 'netisolate.h'
+
+          # header uapi: salin semua header dari folder yang berisi uapi/netisolate.h
+          mkdir -p drivers/kernelsu/include/uapi
+          NI=$(find /tmp/finasu -name 'netisolate.h' -path '*uapi*' | head -1)
+          echo "netisolate.h (uapi): ${NI:-TIDAK DITEMUKAN}"
+          if [ -n "$NI" ]; then
+            cp -rn "$(dirname "$NI")"/. drivers/kernelsu/include/uapi/
+          fi
+          if [ -d /tmp/finasu/uapi ]; then
+            cp -rn /tmp/finasu/uapi/. drivers/kernelsu/include/uapi/ || true
+          fi
+          ls drivers/kernelsu/include/uapi
+
+          printf '\nccflags-y += -I$(srctree)/drivers/kernelsu/include\n' >> drivers/kernelsu/Kbuild
+          echo "=== pengaturan include di Kbuild ==="
+          grep -n "ccflags\|-I" drivers/kernelsu/Kbuild | head -30
 
           echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
 
@@ -69,6 +87,12 @@ jobs:
           bash build/ckbuild.sh ginkgo 2>&1 | tee build.log || true
           ls -la build/*.zip
 
+      - name: Show first errors
+        if: always()
+        run: |
+          echo "=== 15 error pertama ==="
+          grep -n -E "error:|Error [0-9]|undefined reference|No rule to make" build.log | head -15 || true
+
       - name: Upload kernel zip
         uses: actions/upload-artifact@v4
         with:
@@ -81,4 +105,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log
+       
           path: build.log
