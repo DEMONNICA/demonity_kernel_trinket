@@ -19,45 +19,70 @@ jobs:
           git clone --depth=1 https://github.com/LyraVoid/FinaSU /tmp/finasu > /dev/null 2>&1
           F=/tmp/finasu
           {
-            echo "##### 1. FinaSU docs/builtin-integration.md"
-            cat $F/docs/builtin-integration.md
+            echo "##### 1. FinaSU kernel/tools/check_susfs_inline.sh"
+            cat $F/kernel/tools/check_susfs_inline.sh
             echo
-            echo "##### 2. FinaSU docs/susfs-kernel-contract.md"
-            cat $F/docs/susfs-kernel-contract.md
-            echo
-            echo "##### 3. FinaSU kernel/Kbuild (baris 1-60 dan 135-180)"
-            sed -n 1,60p $F/kernel/Kbuild
-            echo "....."
-            sed -n 135,180p $F/kernel/Kbuild
-            echo
-            echo "##### 4. kernel: konteks hook ksu_handle_ (guard #ifdef)"
-            for f in fs/exec.c fs/open.c fs/stat.c fs/read_write.c kernel/reboot.c kernel/sys.c drivers/input/input.c; do
-              echo "--- $f"
-              grep -n -B5 -A2 "ksu_handle_" $f
+            echo "##### 2. FinaSU: definisi fungsi hook yang diwajibkan"
+            for n in ksu_handle_input_handle_event ksu_handle_execveat ksu_handle_execveat_sucompat ksu_handle_post_execveat_sucompat ksu_setup_preinit_file ksu_preinit_handle_post_execveat ksu_handle_faccessat ksu_handle_stat ksu_handle_vfs_fstat ksu_handle_sys_read ksu_handle_sys_reboot ksu_handle_setresuid; do
+              echo "--- $n"
+              grep -rn -A4 "$n(" $F/kernel --include=*.c --include=*.h | head -24
             done
             echo
-            echo "##### 5. kernel: simbol CONFIG_KSU* yang dipakai di source"
-            grep -rhoE "CONFIG_KSU[A-Z_0-9]*" fs kernel security drivers/input include 2>/dev/null | sort | uniq -c | sort -rn | head -40
+            echo "##### 3. FinaSU AGENTS.md: catatan inline dan hook"
+            grep -n -i "inline\|hook" $F/AGENTS.md | head -40
             echo
-            echo "##### 6. kernel: definisi KSU_MANUAL_HOOK dan KSU_SUSFS di Kconfig/Makefile"
-            grep -rn "KSU_MANUAL_HOOK\|config KSU_SUSFS$\|config KSU$" --include=Kconfig* --include=Makefile --include=Kbuild . 2>/dev/null | head -30
+            echo "##### 4. kernel: fs/exec.c"
+            grep -n "do_execve\|do_execveat_common\|__do_execve_file\|compat_do_execve" fs/exec.c
+            sed -n 1840,1990p fs/exec.c
             echo
-            echo "##### 7. kernel: SUSFS terpasang, fungsi yang dikenal FinaSU"
-            grep -n "susfs_add_sus_type\|susfs_add_sus_avd_allowed_by_type\|susfs_set_batch_sid\|susfs_is_current\|susfs_init\|susfs_switch_to_ksu_domain\|susfs_restore_creds\|PRIORITY_UID_FILTER" fs/susfs.c include/linux/susfs.h
+            echo "##### 5. kernel: fs/stat.c 340-560"
+            sed -n 340,560p fs/stat.c
             echo
-            echo "##### 8. kernel: include/linux/susfs.h"
-            cat include/linux/susfs.h
+            echo "##### 6. kernel: fs/open.c 340-400"
+            sed -n 340,400p fs/open.c
             echo
-            echo "##### 9. kernel: fs/susfs.c memanggil simbol ksu_ apa"
-            grep -n "ksu_" fs/susfs.c | head -60
+            echo "##### 7. kernel: fs/read_write.c 560-610"
+            sed -n 560,610p fs/read_write.c
             echo
-            echo "##### 10. kernel: fs/Makefile (susfs)"
-            grep -n "susfs" fs/Makefile
-          } > report2.txt 2>&1
-          wc -l report2.txt
+            echo "##### 8. kernel: kernel/reboot.c 262-310"
+            sed -n 262,310p kernel/reboot.c
+            echo
+            echo "##### 9. kernel: kernel/sys.c 580-640"
+            sed -n 580,640p kernel/sys.c
+            echo
+            echo "##### 10. kernel: drivers/input/input.c 425-470"
+            sed -n 425,470p drivers/input/input.c
+            echo
+            echo "##### 11. kernel: defconfig trinket/ginkgo"
+            for f in $(find arch/arm64/configs -iname '*trinket*' -o -iname '*ginkgo*'); do
+              echo "--- $f"
+              grep -n -E "KALLSYMS|HEADERS_INSTALL|KPROBES|KRETPROBES|SYSCALL_TRACEPOINTS|OVERLAY_FS|SECURITY_SELINUX|CONFIG_KSU" $f
+            done
+            echo
+            echo "##### 12. SUSFS: yang dipakai FinaSU tetapi tidak ada di kernel"
+            grep -rhoE "susfs_[a-z_0-9]+" $F/kernel | sort -u > /tmp/a.txt
+            grep -rhoE "susfs_[a-z_0-9]+" include/linux/susfs.h include/linux/susfs_def.h fs/susfs.c | sort -u > /tmp/b.txt
+            echo "-- fungsi susfs_:"
+            comm -23 /tmp/a.txt /tmp/b.txt
+            grep -rhoE "CMD_SUSFS_[A-Z_0-9]+" $F/kernel $F/uapi | sort -u > /tmp/c.txt
+            grep -rhoE "CMD_SUSFS_[A-Z_0-9]+" include/linux/susfs.h include/linux/susfs_def.h fs/susfs.c | sort -u > /tmp/d.txt
+            echo "-- perintah CMD_SUSFS_:"
+            comm -23 /tmp/c.txt /tmp/d.txt
+            grep -rhoE "CONFIG_KSU_SUSFS[A-Z_0-9]*" $F/kernel | sort -u > /tmp/e.txt
+            grep -rhoE "CONFIG_KSU_SUSFS[A-Z_0-9]*" fs kernel security include | sort -u > /tmp/f.txt
+            echo "-- opsi CONFIG_KSU_SUSFS*:"
+            comm -23 /tmp/e.txt /tmp/f.txt
+            echo
+            echo "##### 13. kernel: security/selinux terkait susfs/ksu"
+            grep -rn "my_write_context\|fake_status\|ksu_selinux_hide\|susfs" security/selinux | head -50
+            echo
+            echo "##### 14. FinaSU: versi SUSFS yang diharapkan"
+            grep -rn "SUSFS_VERSION" $F/kernel | head
+          } > report3.txt 2>&1
+          wc -l report3.txt
 
       - name: Upload report
         uses: actions/upload-artifact@v4
         with:
-          name: inspect-report-2
-          path: report2.txt
+          name: inspect-report-3
+          path: report3.txt
