@@ -1,4 +1,4 @@
-name: Inspect FinaSU vs DEMONITY (tanpa build)
+name: Inspect FinaSU 4.14 compat (v9)
 
 on:
   workflow_dispatch:
@@ -6,50 +6,52 @@ on:
 jobs:
   inspect:
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           ref: floppy-unity
           fetch-depth: 1
 
-      - name: Kumpulkan info
-        run: |
-          set +e
-          git clone --depth=1 https://github.com/LyraVoid/FinaSU /tmp/finasu > /dev/null 2>&1
-          F=/tmp/finasu
-          {
-            echo "##### 1. FinaSU kernel/extension/susfs.c (lengkap)"
-            cat -n $F/kernel/extension/susfs.c
-            echo
-            echo "##### 2. FinaSU kernel/preinit/preinit.c (baris 90-260)"
-            sed -n 90,260p $F/kernel/preinit/preinit.c
-            echo
-            echo "##### 3. FinaSU kernel/Kbuild: variabel build penting"
-            grep -n "KSU_EXPECTED\|KSU_REQUIRE_PREINIT\|HEADERS\|check_susfs\|SUSFS\|ifdef\|ifndef\|ifeq\|ifneq" $F/kernel/Kbuild | head -90
-            echo
-            echo "##### 4. kernel: fs/exec.c 1728-1905"
-            sed -n 1728,1905p fs/exec.c
-            echo
-            echo "##### 5. kernel: fs/stat.c 1-150"
-            sed -n 1,150p fs/stat.c
-            echo
-            echo "##### 6. kernel: fs/open.c 400-470"
-            sed -n 400,470p fs/open.c
-            echo
-            echo "##### 7. kernel: fungsi path lookup"
-            grep -n "filename_lookup\|getname_flags\|^struct filename \*getname\|getname_kernel" fs/namei.c include/linux/fs.h
-            echo
-            echo "##### 8. kernel: jejak susfs di file hook"
-            grep -n "susfs\|SUSFS" fs/exec.c fs/stat.c fs/open.c fs/read_write.c kernel/sys.c kernel/reboot.c drivers/input/input.c | head -40
-            echo
-            echo "##### 9. build/ckbuild.sh: penanganan KSU, config, make"
-            grep -n -i "ksu\|susfs\|sukisu\|xxksu\|kernelsu\|merge_config\|defconfig\|config\|make " build/ckbuild.sh | head -160
-          } > report4.txt 2>&1
-          wc -l report4.txt
+      - name: Clone FinaSU v1.8.2
+        run: git clone --depth=1 --branch v1.8.2 https://github.com/LyraVoid/FinaSU /tmp/finasu
 
-      - name: Upload report
-        uses: actions/upload-artifact@v4
+      - name: Inspect
+        run: |
+          O=inspect4.txt
+          : > $O
+          F=/tmp/finasu
+          sec() { printf '\n\n########## %s ##########\n' "$1" >> $O; }
+
+          sec "1. Dokumen: dukungan kernel lama / non-GKI"
+          grep -rn -i -E "4\.14|4\.19|non-gki|legacy kernel|minimum kernel|5\.10" $F/README* $F/docs 2>/dev/null | head -50 >> $O
+
+          sec "2. syscall_hook.h (PENUH)"
+          cat $F/kernel/hook/syscall_hook.h >> $O
+
+          sec "3. syscall_hook.c (1-140)"
+          ls $F/kernel/hook >> $O
+          sed -n '1,140p' $F/kernel/hook/syscall_hook.c >> $O
+
+          sec "4. Pemakaian syscall_fn_t / MODULE_IMPORT_NS / ksu_syscall_table_hook"
+          grep -rn -E "syscall_fn_t|MODULE_IMPORT_NS|ksu_syscall_table_hook|ksu_syscall_table" $F/kernel | head -60 >> $O
+
+          sec "5. Kbuild 1-130"
+          sed -n '1,130p' $F/kernel/Kbuild >> $O
+
+          sec "6. init.c 1-60 dan 320-360"
+          sed -n '1,60p' $F/kernel/core/init.c >> $O
+          echo '...' >> $O
+          sed -n '320,360p' $F/kernel/core/init.c >> $O
+
+          sec "7. Kernel: tipe sys_call_table arm64"
+          grep -rn "syscall_fn_t\|sys_call_table" arch/arm64/kernel/sys.c arch/arm64/include/asm/syscall.h arch/arm64/kernel/syscall.c 2>/dev/null | head -20 >> $O
+          sed -n '1,80p' arch/arm64/kernel/sys.c >> $O
+          grep -n "MODULE_IMPORT_NS" include/linux/module.h | head -3 >> $O
+
+          wc -c $O
+          cat $O
+
+      - uses: actions/upload-artifact@v4
         with:
-          name: inspect-report-4
-          path: report4.txt
+          name: inspect-finasu-v9
+          path: inspect4.txt
