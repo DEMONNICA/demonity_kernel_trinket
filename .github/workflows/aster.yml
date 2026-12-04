@@ -1,0 +1,88 @@
+name: Build DEMONITY Ginkgo (Vanilla, untuk APatch/FolkPatch/Aster)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+          df -h /
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev ccache cpio \
+            zip curl git lz4 xz-utils python3 build-essential \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: floppy-unity
+          fetch-depth: 1
+
+      - name: Rename kernel
+        run: |
+          grep -rIl "LOCALVERSION" build arch/arm64/configs 2>/dev/null | xargs -r sed -i '/LOCALVERSION/ s/Floppy/DEMONITY/g'
+          grep -rIl -- "-Floppy-" build 2>/dev/null | xargs -r sed -i 's/-Floppy-/-DEMONITY-/g'
+          sed -i 's/^FK_VER=.*/FK_VER="kp-test"/' build/ckbuild.sh
+
+      - name: Use DEMONITY installer (AnyKernel3 fork)
+        run: |
+          NEW="https://github.com/DEMONNICA/AnyKernel3-trinket"
+          sed -i "s#^AK3_URL=.*#AK3_URL=\"$NEW\"#" build/ckbuild.sh
+
+      - name: Enable kallsyms for KernelPatch
+        run: |
+          for f in $(find arch/arm64/configs \( -iname '*ginkgo*' -o -iname '*trinket*' \)); do
+            echo "$f"
+            printf '\nCONFIG_KALLSYMS=y\nCONFIG_KALLSYMS_ALL=y\n' >> "$f"
+          done
+
+      - name: Build (ckbuild.sh)
+        run: |
+          echo 0 > ../chat
+          echo 0 > ../chat_test
+          echo 0 > ../bot_token
+          export KBUILD_BUILD_USER=DEMONITY
+          export KBUILD_BUILD_HOST=DEMONITY-CI
+          chmod +x build/ckbuild.sh
+          for attempt in 1 2 3; do
+            rm -f build/*.zip
+            bash build/ckbuild.sh ginkgo 2>&1 | tee build.log || true
+            if ls build/*.zip >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$attempt" -lt 3 ] && grep -qE "not in gzip format|Error is not recoverable|unexpected end of file" build.log; then
+              echo "Download toolchain gagal, mengulang (percobaan $attempt)..."
+              rm -rf toolchains ../toolchains
+              sleep 20
+            else
+              break
+            fi
+          done
+          ls -la build/*.zip
+
+      - name: Show first errors
+        if: always()
+        run: |
+          echo "=== 20 error pertama ==="
+          grep -n -E "error:|Error [0-9]|undefined reference|No rule to make|can't open file" build.log | head -20 || true
+
+      - name: Upload kernel zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: DEMONITY-ginkgo-kp-test
+          path: build/*.zip
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-ginkgo-kp
+          path: build.log
