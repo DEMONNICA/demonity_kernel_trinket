@@ -4,7 +4,6 @@ on:
   workflow_dispatch:
     inputs:
       variant:
-        description: "Varian build"
         type: choice
         default: "Vanilla"
         options:
@@ -14,10 +13,8 @@ on:
           - XXKSU-SUSFS
           - ALL
       version:
-        description: "Versi kernel (tampil di nama kernel dan zip)"
-        default: "v6.6.6.1"
+        default: "v666.1"
       device:
-        description: "Device (mitrinket = Redmi Note 8/8T + Mi A3)"
         type: choice
         default: "mitrinket"
         options:
@@ -27,19 +24,23 @@ on:
 
 jobs:
   prep:
+    name: ⚙️ Prepare matrix
     runs-on: ubuntu-22.04
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
     steps:
       - id: m
+        name: 🧩 Generate variant matrix
         run: |
           if [ "${{ inputs.variant }}" = "ALL" ]; then
             echo 'matrix=["Vanilla","KSUNext-SUSFS","BakaSU-SUSFS","XXKSU-SUSFS"]' >> "$GITHUB_OUTPUT"
           else
             echo 'matrix=["${{ inputs.variant }}"]' >> "$GITHUB_OUTPUT"
           fi
+          echo "✅ Matrix ready"
 
   build:
+    name: 🚀 Build Kernel (${{ matrix.variant }})
     needs: prep
     runs-on: ubuntu-22.04
     timeout-minutes: 360
@@ -48,43 +49,42 @@ jobs:
       matrix:
         variant: ${{ fromJSON(needs.prep.outputs.matrix) }}
     steps:
-      - name: Free disk space
+      - name: 🧹 Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
           df -h /
 
-      - name: Install dependencies
+      - name: 📦 Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y bc bison flex libssl-dev libelf-dev ccache cpio \
             zip curl git lz4 xz-utils python3 build-essential \
             gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+          echo "✅ Dependencies installed"
 
-      - uses: actions/checkout@v4
+      - name: 🌟 Clone kernel source
+        uses: actions/checkout@v4
         with:
           ref: floppy-unity
           fetch-depth: 1
 
-      - name: Rename kernel to DEMONITY
+      - name: ✨ Rename kernel to DEMONITY
         run: |
           grep -rIl "LOCALVERSION" build arch/arm64/configs 2>/dev/null | xargs -r sed -i '/LOCALVERSION/ s/Floppy/DEMONITY/g'
           grep -rIl -- "-Floppy-" build 2>/dev/null | xargs -r sed -i 's/-Floppy-/-DEMONITY-/g'
           sed -i 's/^FK_VER=.*/FK_VER="${{ inputs.version }}"/' build/ckbuild.sh
-          grep -n '^FK_VER=' build/ckbuild.sh
-          echo "=== baris LOCALVERSION / Floppy di build/ ==="
-          grep -rIn "LOCALVERSION\|Floppy" build | head -40 || true
+          echo "✅ Kernel renamed to DEMONITY ${{ inputs.version }}"
 
-      - name: Use DEMONITY installer (AnyKernel3 fork)
+      - name: 🎁 Use custom AnyKernel3 installer
         run: |
           NEW="https://github.com/DEMONNICA/AnyKernel3-trinket"
           sed -i "s#^AK3_URL=.*#AK3_URL=\"$NEW\"#" build/ckbuild.sh
           grep -rIl "AnyKernel3" build 2>/dev/null | xargs -r sed -i \
             -e "s#https://github.com/Flopster101/AnyKernel3[A-Za-z0-9._-]*#$NEW#g" \
             -e "s#https://github.com/FlopKernel-Series/AnyKernel3-trinket#$NEW#g"
-          echo "=== baris AnyKernel3 / AK3 di build/ ==="
-          grep -rIn "AK3_URL\|AK3_BRANCH\|AnyKernel3" build | head -30 || true
+          echo "✅ Installer set"
 
-      - name: Build (ckbuild.sh)
+      - name: 🔨 Build kernel (ckbuild.sh)
         run: |
           echo 0 > ../chat
           echo 0 > ../chat_test
@@ -108,7 +108,7 @@ jobs:
               break
             fi
             if [ "$attempt" -lt 3 ] && grep -qE "not in gzip format|Error is not recoverable" build.log; then
-              echo "Download toolchain gagal, mengulang (percobaan $attempt)..."
+              echo "🔁 Toolchain download failed, retrying (attempt $attempt)..."
               rm -rf ../toolchains
               sleep 20
             else
@@ -116,15 +116,16 @@ jobs:
             fi
           done
           ls -la build/*.zip
+          echo "✅ Build finished"
 
-      - name: Rename zip to DEMONITY
+      - name: 🏷️ Rename zip to DEMONITY
         run: |
           for f in build/Floppy_*.zip; do
             mv "$f" "build/$(basename "$f" | sed 's/^Floppy_/DEMONITY_/')"
           done
           ls -la build/*.zip
 
-      - name: Send to Telegram
+      - name: 📨 Send to Telegram
         if: success()
         env:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -132,7 +133,7 @@ jobs:
           TG_THREAD: ${{ secrets.TELEGRAM_THREAD_ID }}
         run: |
           if [ -z "$TG_TOKEN" ] || [ -z "$TG_CHAT" ]; then
-            echo "Secret Telegram belum diisi, dilewati."
+            echo "⏭️ Telegram secrets not set, skipping."
             exit 0
           fi
           ZIP=$(ls build/DEMONITY_*.zip | head -1)
@@ -146,15 +147,17 @@ jobs:
             XXKSU-SUSFS)    ROOT="XXKSU"; SUSFS="Yes" ;;
             *)              ROOT="-"; SUSFS="-" ;;
           esac
-          CAPTION=$(printf 'DEMONITY Kernel %s\n%s | %s\n\nLinux %s | Base: FloppyKernel\nRoot: %s | SUSFS: %s\nSize: %s\nMD5: %s\n\nUnofficial build. Flash at your own risk, back up boot first.\nSource: github.com/%s\nCredits: FloppyKernel by @Flopster101 (GPL-2.0)' \
-            "${{ inputs.version }}" "${{ inputs.device }}" "${{ matrix.variant }}" "$KVER" "$ROOT" "$SUSFS" "$SIZE" "$MD5" "${{ github.repository }}")
+          BUILD_DATE=$(date -u +%Y-%m-%d)
+          CAPTION=$(printf '<b>DEMONITY Kernel %s</b>\n%s | %s\n\n<b>Linux:</b> %s\n<b>Base:</b> FloppyKernel\n<b>Root:</b> %s\n<b>SUSFS:</b> %s\n<b>Size:</b> %s\n<b>Date:</b> %s (UTC)\n<b>MD5:</b> <code>%s</code>\n\nUnofficial build. Flash at your own risk, back up boot first.\n\n<b>Source:</b> github.com/%s\n<b>Credits:</b> FloppyKernel by @Flopster101 (GPL-2.0)' \
+            "${{ inputs.version }}" "${{ inputs.device }}" "${{ matrix.variant }}" "$KVER" "$ROOT" "$SUSFS" "$SIZE" "$BUILD_DATE" "$MD5" "${{ github.repository }}")
           THREAD=()
           if [ -n "$TG_THREAD" ]; then THREAD=(-F message_thread_id="$TG_THREAD"); fi
           curl -sS --fail -o /dev/null \
-            -F chat_id="$TG_CHAT" "${THREAD[@]}" -F document=@"$ZIP" -F caption="$CAPTION" \
+            -F chat_id="$TG_CHAT" "${THREAD[@]}" -F parse_mode=HTML -F document=@"$ZIP" -F caption="$CAPTION" \
             "https://api.telegram.org/bot${TG_TOKEN}/sendDocument"
+          echo "✅ Sent to Telegram"
 
-      - name: Notify Telegram on failure
+      - name: ❌ Notify Telegram on failure
         if: failure()
         env:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -164,22 +167,24 @@ jobs:
           [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT" ] || exit 0
           THREAD=()
           if [ -n "$TG_THREAD" ]; then THREAD=(-d message_thread_id="$TG_THREAD"); fi
+          MSG=$(printf 'DEMONITY build FAILED\nVariant: %s | Device: %s\nLog: %s' \
+            "${{ matrix.variant }}" "${{ inputs.device }}" \
+            "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}")
           curl -sS -o /dev/null \
             -d chat_id="$TG_CHAT" "${THREAD[@]}" \
-            --data-urlencode text="DEMONITY build FAILED: ${{ matrix.variant }} / ${{ inputs.device }}. Check the log in GitHub Actions." \
+            --data-urlencode text="$MSG" \
             "https://api.telegram.org/bot${TG_TOKEN}/sendMessage"
 
-      - name: Upload kernel zip
+      - name: 📤 Upload kernel zip
         uses: actions/upload-artifact@v7
         with:
           path: build/DEMONITY_*.zip
           archive: false
           if-no-files-found: error
 
-      - name: Upload build log
+      - name: 📝 Upload build log
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: log-${{ matrix.variant }}-${{ inputs.device }}
-         
           path: build.log
