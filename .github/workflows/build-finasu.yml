@@ -1,4 +1,4 @@
-name: Inspect FinaSU hook sites (v5)
+name: Inspect FinaSU contract (v6)
 
 on:
   workflow_dispatch:
@@ -17,49 +17,38 @@ jobs:
 
       - name: Inspect
         run: |
-          O=inspect.txt
+          O=inspect2.txt
           : > $O
           sec() { printf '\n\n########## %s ##########\n' "$1" >> $O; }
-          show() { # file start count
-            printf '\n--- %s (from line %s) ---\n' "$1" "$2" >> $O
-            sed -n "${2},$(( $2 + $3 ))p" "$1" | cat -A | sed 's/\$$//' >> $O
-          }
 
-          sec "A. FinaSU: pemeriksa hook-site di Kbuild"
-          grep -n "SUSFS Inline\|hook-site\|conflicting\|missing" /tmp/finasu/kernel/Kbuild >> $O || true
-          sed -n '60,200p' /tmp/finasu/kernel/Kbuild >> $O
+          sec "1. tools/check_susfs_inline.sh (PENUH)"
+          cat /tmp/finasu/kernel/tools/check_susfs_inline.sh >> $O
 
-          sec "B. FinaSU: deklarasi/definisi fungsi hook yang dibutuhkan"
-          grep -rn -E "ksu_handle_(vfs_fstat|faccessat|stat|execveat|sys_read|input_handle_event|setresuid|sys_reboot)|ksu_setup_preinit_file|ksu_preinit_handle_post_execveat" /tmp/finasu/kernel --include=*.h --include=*.c | head -60 >> $O
+          sec "2. docs/builtin-integration.md baris 160-250"
+          sed -n '160,250p' /tmp/finasu/docs/builtin-integration.md >> $O
 
-          sec "C. FinaSU: dokumen/patch panduan hook"
-          find /tmp/finasu -maxdepth 3 \( -name '*.patch' -o -name '*.md' -o -name '*.diff' \) | head -30 >> $O
-          grep -rn -i -E "faccessat|vfs_fstat|preinit" /tmp/finasu --include=*.md --include=*.patch --include=*.diff 2>/dev/null | head -40 >> $O || true
+          sec "3. docs/susfs-kernel-contract.md (PENUH)"
+          cat /tmp/finasu/docs/susfs-kernel-contract.md >> $O
 
-          sec "D. Kernel: semua baris KSU/ksu di 7 file"
-          for f in drivers/input/input.c fs/exec.c fs/open.c fs/read_write.c fs/stat.c kernel/reboot.c kernel/sys.c; do
-            printf '\n--- %s ---\n' $f >> $O
-            grep -n -i -E "ksu|kernelsu|susfs" $f >> $O || true
-          done
+          sec "4. extension/susfs.c baris 90-240"
+          sed -n '90,240p' /tmp/finasu/kernel/extension/susfs.c >> $O
 
-          sec "E. fs/open.c: faccessat"
-          for n in $(grep -n -E "SYSCALL_DEFINE[0-9]\(faccessat|do_faccessat|^long do_faccessat" fs/open.c | cut -d: -f1 | head -3); do show fs/open.c $n 45; done
+          sec "5. preinit.h (PENUH)"
+          cat /tmp/finasu/kernel/preinit/preinit.h >> $O
 
-          sec "F. fs/stat.c: stat / fstat / vfs_*"
-          grep -n -E "vfs_fstat|vfs_stat|vfs_lstat|vfs_statx|vfs_fstatat|SYSCALL_DEFINE[0-9]\((new)?(l|f)?stat" fs/stat.c >> $O
-          for n in $(grep -n -E "^int vfs_fstat\(|^int vfs_statx\(|SYSCALL_DEFINE[0-9]\(newfstatat" fs/stat.c | cut -d: -f1 | head -3); do show fs/stat.c $n 40; done
+          sec "6. kernel: vfs_fstat di fs/stat.c + header"
+          grep -rn "vfs_fstat" fs/stat.c include/linux/fs.h >> $O
+          n=$(grep -n "vfs_fstat" fs/stat.c | head -1 | cut -d: -f1)
+          sed -n "$((n-2)),$((n+25))p" fs/stat.c >> $O
+          sed -n '140,170p' fs/stat.c >> $O
 
-          sec "G. fs/exec.c: do_execveat_common (sekarang)"
-          n=$(grep -n "static int do_execveat_common" fs/exec.c | cut -d: -f1 | head -1); show fs/exec.c $n 60
-
-          sec "H. fs/read_write.c & drivers/input/input.c: area hook"
-          for n in $(grep -n -i "ksu" fs/read_write.c | cut -d: -f1 | head -1); do show fs/read_write.c $((n-3)) 30; done
-          for n in $(grep -n -i "ksu" drivers/input/input.c | cut -d: -f1 | head -1); do show drivers/input/input.c $((n-3)) 30; done
+          sec "7. kernel: fs/exec.c include + __do_execve_file awal"
+          grep -n "#include\|__do_execve_file" fs/exec.c | tail -20 >> $O
 
           wc -c $O
           cat $O
 
       - uses: actions/upload-artifact@v4
         with:
-          name: inspect-finasu-v5
-          path: inspect.txt
+          name: inspect-finasu-v6
+          path: inspect2.txt
