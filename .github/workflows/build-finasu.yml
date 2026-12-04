@@ -38,15 +38,18 @@ jobs:
 
       - name: Integrate FinaSU (server only, not committed)
         run: |
-          echo "=== kondisi awal drivers/kernelsu ==="
-          ls -la drivers/kernelsu 2>/dev/null | head -20 || echo "(tidak ada)"
+          echo "=== jenis entri di git (120000=symlink, 160000=submodule, 040000=folder) ==="
+          git ls-tree HEAD drivers/ | grep -E "kernelsu|xxksu|su_variants" || true
+          echo "=== isi awal drivers/kernelsu ==="
+          ls -la drivers/kernelsu 2>/dev/null | head -30 || echo "(tidak ada)"
+          ls drivers/kernelsu/kernel 2>/dev/null | head -20 || true
+          echo "=== drivers/su_variants.Kconfig ==="
+          sed -n '1,120p' drivers/su_variants.Kconfig || true
           echo "=== baris kernelsu di drivers/Makefile dan drivers/Kconfig ==="
-          grep -n "kernelsu\|xxksu" drivers/Makefile drivers/Kconfig || echo "(belum ada)"
+          grep -n "kernelsu\|xxksu\|su_variants" drivers/Makefile drivers/Kconfig || echo "(belum ada)"
 
           git clone --depth=1 https://github.com/LyraVoid/FinaSU /tmp/finasu
 
-          # mulai dari folder bersih supaya tidak tercampur KSU lain
-          rm -rf drivers/kernelsu
           mkdir -p drivers/kernelsu
 
           # -L: ikuti symlink (include/uapi di FinaSU menunjuk ke folder uapi di root repo)
@@ -88,14 +91,27 @@ jobs:
           export KBUILD_BUILD_USER=FINASU
           export KBUILD_BUILD_HOST=FINASU-CI
           chmod +x build/ckbuild.sh
-          bash build/ckbuild.sh ginkgo 2>&1 | tee build.log || true
+          for attempt in 1 2 3; do
+            rm -f build/*.zip
+            bash build/ckbuild.sh ginkgo 2>&1 | tee build.log || true
+            if ls build/*.zip >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$attempt" -lt 3 ] && grep -qE "not in gzip format|Error is not recoverable|unexpected end of file" build.log; then
+              echo "Download toolchain gagal, mengulang (percobaan $attempt)..."
+              rm -rf toolchains ../toolchains
+              sleep 20
+            else
+              break
+            fi
+          done
           ls -la build/*.zip
 
       - name: Show first errors
         if: always()
         run: |
           echo "=== 15 error pertama ==="
-          grep -n -E "error:|Error [0-9]|undefined reference|No rule to make" build.log | head -15 || true
+          grep -n -E "error:|Error [0-9]|undefined reference|No rule to make|can't open file" build.log | head -15 || true
 
       - name: Upload kernel zip
         uses: actions/upload-artifact@v4
@@ -109,5 +125,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-      
           path: build.log
