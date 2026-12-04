@@ -38,37 +38,41 @@ jobs:
 
       - name: Integrate FinaSU (server only, not committed)
         run: |
-          echo "=== cek: apakah sudah ada KSU lain? ==="
-          grep -rn "CONFIG_KSU" arch/arm64/configs | head || true
-          ls drivers | grep -i -E "kernelsu|ksu" || echo "tidak ada KSU lain di drivers"
+          echo "=== kondisi awal drivers/kernelsu ==="
+          ls -la drivers/kernelsu 2>/dev/null | head -20 || echo "(tidak ada)"
+          echo "=== baris kernelsu di drivers/Makefile dan drivers/Kconfig ==="
+          grep -n "kernelsu\|xxksu" drivers/Makefile drivers/Kconfig || echo "(belum ada)"
 
           git clone --depth=1 https://github.com/LyraVoid/FinaSU /tmp/finasu
+
+          # mulai dari folder bersih supaya tidak tercampur KSU lain
+          rm -rf drivers/kernelsu
           mkdir -p drivers/kernelsu
-          cp -r /tmp/finasu/kernel/. drivers/kernelsu/
 
-          echo "=== lokasi netisolate.h di FinaSU ==="
-          find /tmp/finasu -name 'netisolate.h'
+          # -L: ikuti symlink (include/uapi di FinaSU menunjuk ke folder uapi di root repo)
+          cp -rL /tmp/finasu/kernel/. drivers/kernelsu/
 
-          # header uapi: salin semua header dari folder yang berisi uapi/netisolate.h
-          mkdir -p drivers/kernelsu/include/uapi
-          NI=$(find /tmp/finasu -name 'netisolate.h' -path '*uapi*' | head -1)
-          echo "netisolate.h (uapi): ${NI:-TIDAK DITEMUKAN}"
-          if [ -n "$NI" ]; then
-            cp -rn "$(dirname "$NI")"/. drivers/kernelsu/include/uapi/
-          fi
-          if [ -d /tmp/finasu/uapi ]; then
-            cp -rn /tmp/finasu/uapi/. drivers/kernelsu/include/uapi/ || true
-          fi
-          ls drivers/kernelsu/include/uapi
+          echo "=== symlink yang masih tersisa (harusnya kosong) ==="
+          find drivers/kernelsu -type l -ls || true
+          echo "=== isi include/uapi ==="
+          ls -la drivers/kernelsu/include/uapi
+          test -f drivers/kernelsu/include/uapi/netisolate.h || { echo "netisolate.h MASIH TIDAK ADA"; exit 1; }
 
           printf '\nccflags-y += -I$(srctree)/drivers/kernelsu/include\n' >> drivers/kernelsu/Kbuild
-          echo "=== pengaturan include di Kbuild ==="
-          grep -n "ccflags\|-I" drivers/kernelsu/Kbuild | head -30
 
-          echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          # sambungkan ke kbuild hanya jika belum ada
+          if grep -qE 'obj-\$\(CONFIG_KSU\)[[:space:]]*\+=[[:space:]]*kernelsu/' drivers/Makefile; then
+            echo "drivers/Makefile sudah punya baris kernelsu, dilewati"
+          else
+            echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          fi
 
-          tail -n1 drivers/Kconfig | grep -q '^endmenu' || { echo "drivers/Kconfig tidak berakhir dengan endmenu"; tail -n5 drivers/Kconfig; exit 1; }
-          sed -i '$i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          if grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig; then
+            echo "drivers/Kconfig sudah punya source kernelsu, dilewati"
+          else
+            tail -n1 drivers/Kconfig | grep -q '^endmenu' || { echo "drivers/Kconfig tidak berakhir dengan endmenu"; tail -n5 drivers/Kconfig; exit 1; }
+            sed -i '$i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          fi
 
           echo "=== defconfig yang diubah ==="
           for f in $(find arch/arm64/configs \( -iname '*ginkgo*' -o -iname '*trinket*' \)); do
@@ -105,5 +109,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-       
+      
           path: build.log
