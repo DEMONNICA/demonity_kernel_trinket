@@ -1,4 +1,4 @@
-name: Inspect FinaSU contract (v6)
+name: Inspect FinaSU call sites (v7)
 
 on:
   workflow_dispatch:
@@ -17,38 +17,25 @@ jobs:
 
       - name: Inspect
         run: |
-          O=inspect2.txt
+          O=inspect3.txt
           : > $O
-          sec() { printf '\n\n########## %s ##########\n' "$1" >> $O; }
-
-          sec "1. tools/check_susfs_inline.sh (PENUH)"
-          cat /tmp/finasu/kernel/tools/check_susfs_inline.sh >> $O
-
-          sec "2. docs/builtin-integration.md baris 160-250"
-          sed -n '160,250p' /tmp/finasu/docs/builtin-integration.md >> $O
-
-          sec "3. docs/susfs-kernel-contract.md (PENUH)"
-          cat /tmp/finasu/docs/susfs-kernel-contract.md >> $O
-
-          sec "4. extension/susfs.c baris 90-240"
-          sed -n '90,240p' /tmp/finasu/kernel/extension/susfs.c >> $O
-
-          sec "5. preinit.h (PENUH)"
-          cat /tmp/finasu/kernel/preinit/preinit.h >> $O
-
-          sec "6. kernel: vfs_fstat di fs/stat.c + header"
-          grep -rn "vfs_fstat" fs/stat.c include/linux/fs.h >> $O
-          n=$(grep -n "vfs_fstat" fs/stat.c | head -1 | cut -d: -f1)
-          sed -n "$((n-2)),$((n+25))p" fs/stat.c >> $O
-          sed -n '140,170p' fs/stat.c >> $O
-
-          sec "7. kernel: fs/exec.c include + __do_execve_file awal"
-          grep -n "#include\|__do_execve_file" fs/exec.c | tail -20 >> $O
-
+          r() { # label file from to
+            printf '\n\n########## %s  [%s:%s-%s] ##########\n' "$1" "$2" "$3" "$4" >> $O
+            sed -n "${3},${4}p" "$2" >> $O
+          }
+          r "open.c hook + faccessat" fs/open.c 355 470
+          r "stat.c hook area 1" fs/stat.c 372 420
+          r "stat.c fstat64/fstatat64" fs/stat.c 524 560
+          r "reboot.c" kernel/reboot.c 266 300
+          r "sys.c setresuid" kernel/sys.c 590 620
+          r "exec.c __do_execve_file awal" fs/exec.c 1728 1760
+          r "exec.c akhir __do_execve_file + hook" fs/exec.c 1870 1920
+          r "fs.h vfs_fstat" include/linux/fs.h 3160 3185
+          r "FinaSU preinit.c" /tmp/finasu/kernel/preinit/preinit.c 90 230
           wc -c $O
           cat $O
 
       - uses: actions/upload-artifact@v4
         with:
-          name: inspect-finasu-v6
-          path: inspect2.txt
+          name: inspect-finasu-v7
+          path: inspect3.txt
