@@ -19,56 +19,46 @@ jobs:
           git clone --depth=1 https://github.com/LyraVoid/FinaSU /tmp/finasu > /dev/null 2>&1
           F=/tmp/finasu
           {
-            echo "##### A. kernel: syscall_fn_t di arm64 / include"
-            grep -rn "syscall_fn_t" arch/arm64 include 2>/dev/null | head -20
+            echo "##### 1. FinaSU docs/builtin-integration.md"
+            cat $F/docs/builtin-integration.md
             echo
-            echo "##### B. kernel: file syscall arm64"
-            ls arch/arm64/kernel | grep -i -E "syscall|sys\.c|entry"
+            echo "##### 2. FinaSU docs/susfs-kernel-contract.md"
+            cat $F/docs/susfs-kernel-contract.md
             echo
-            echo "##### C. kernel: arch/arm64/kernel/sys.c (60 baris pertama)"
-            sed -n 1,60p arch/arm64/kernel/sys.c
+            echo "##### 3. FinaSU kernel/Kbuild (baris 1-60 dan 135-180)"
+            sed -n 1,60p $F/kernel/Kbuild
+            echo "....."
+            sed -n 135,180p $F/kernel/Kbuild
             echo
-            echo "##### D. kernel: THREAD_INFO_IN_TASK dan HAVE_SYSCALL_TRACEPOINTS"
-            grep -n "THREAD_INFO_IN_TASK\|HAVE_SYSCALL_TRACEPOINTS" arch/arm64/Kconfig
+            echo "##### 4. kernel: konteks hook ksu_handle_ (guard #ifdef)"
+            for f in fs/exec.c fs/open.c fs/stat.c fs/read_write.c kernel/reboot.c kernel/sys.c drivers/input/input.c; do
+              echo "--- $f"
+              grep -n -B5 -A2 "ksu_handle_" $f
+            done
             echo
-            echo "##### E. kernel: file SUSFS"
-            ls -la fs/susfs* include/linux/susfs* 2>&1
-            grep -rn "SUSFS_VERSION\|SUSFS_VARIANT" include/linux/susfs*.h 2>/dev/null | head
-            echo "-- file yang memakai CONFIG_KSU_SUSFS:"
-            grep -rln "CONFIG_KSU_SUSFS" fs kernel security include 2>/dev/null | head -30
+            echo "##### 5. kernel: simbol CONFIG_KSU* yang dipakai di source"
+            grep -rhoE "CONFIG_KSU[A-Z_0-9]*" fs kernel security drivers/input include 2>/dev/null | sort | uniq -c | sort -rn | head -40
             echo
-            echo "##### F. kernel: hook manual ksu_handle_ yang sudah ada"
-            grep -rn "ksu_handle_\|ksu_sys_read_hook\|ksu_execveat_hook" fs kernel security drivers/input 2>/dev/null | head -50
+            echo "##### 6. kernel: definisi KSU_MANUAL_HOOK dan KSU_SUSFS di Kconfig/Makefile"
+            grep -rn "KSU_MANUAL_HOOK\|config KSU_SUSFS$\|config KSU$" --include=Kconfig* --include=Makefile --include=Kbuild . 2>/dev/null | head -30
             echo
-            echo "##### G. kernel: susunan drivers/kernelsu dan su_variants"
-            git ls-tree HEAD drivers/ | grep -E "kernelsu|xxksu|su_variants"
-            ls -la drivers/kernelsu drivers/kernelsu/kernel 2>&1 | head -40
-            echo "-- drivers/su_variants.Kconfig:"
-            cat drivers/su_variants.Kconfig
-            echo "-- baris terkait di drivers/Makefile dan drivers/Kconfig:"
-            grep -n "kernelsu\|xxksu\|su_variants" drivers/Makefile drivers/Kconfig
-            echo "-- arch/arm64/configs/sukisu.config:"
-            cat arch/arm64/configs/sukisu.config
+            echo "##### 7. kernel: SUSFS terpasang, fungsi yang dikenal FinaSU"
+            grep -n "susfs_add_sus_type\|susfs_add_sus_avd_allowed_by_type\|susfs_set_batch_sid\|susfs_is_current\|susfs_init\|susfs_switch_to_ksu_domain\|susfs_restore_creds\|PRIORITY_UID_FILTER" fs/susfs.c include/linux/susfs.h
             echo
-            echo "##### H. FinaSU: isi folder"
-            ls -la $F $F/kernel $F/kernel/hook $F/docs 2>&1
+            echo "##### 8. kernel: include/linux/susfs.h"
+            cat include/linux/susfs.h
             echo
-            echo "##### I. FinaSU: kernel/hook/syscall_hook.h"
-            cat $F/kernel/hook/syscall_hook.h
+            echo "##### 9. kernel: fs/susfs.c memanggil simbol ksu_ apa"
+            grep -n "ksu_" fs/susfs.c | head -60
             echo
-            echo "##### J. FinaSU: kernel/hook/syscall_hook.c"
-            cat $F/kernel/hook/syscall_hook.c
-            echo
-            echo "##### K. FinaSU: pemakaian backend dan MODULE_IMPORT_NS"
-            grep -rn "KSU_HOOK_SUSFS_INLINE\|KSU_HOOK_TRACEPOINT\|MODULE_IMPORT_NS" $F/kernel 2>/dev/null | head -60
-            echo
-            echo "##### L. FinaSU: catatan SUSFS di dokumen"
-            grep -rn -i "susfs" $F/README.md $F/AGENTS.md $F/docs 2>/dev/null | head -60
-          } > report.txt 2>&1
-          wc -l report.txt
+            echo "##### 10. kernel: fs/Makefile (susfs)"
+            grep -n "susfs" fs/Makefile
+          } > report2.txt 2>&1
+          wc -l report2.txt
 
       - name: Upload report
         uses: actions/upload-artifact@v4
         with:
-          name: inspect-report
-          path: report.txt
+          name: inspect-report-2
+          path: report2
+          .txt
