@@ -1,4 +1,4 @@
-name: Inspect FinaSU call sites (v7)
+name: Inspect FinaSU vs DEMONITY (tanpa build)
 
 on:
   workflow_dispatch:
@@ -6,36 +6,45 @@ on:
 jobs:
   inspect:
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           ref: floppy-unity
           fetch-depth: 1
 
-      - name: Clone FinaSU
-        run: git clone --depth=1 https://github.com/LyraVoid/FinaSU /tmp/finasu
-
-      - name: Inspect
+      - name: Kumpulkan info
         run: |
-          O=inspect3.txt
-          : > $O
-          r() { # label file from to
-            printf '\n\n########## %s  [%s:%s-%s] ##########\n' "$1" "$2" "$3" "$4" >> $O
-            sed -n "${3},${4}p" "$2" >> $O
-          }
-          r "open.c hook + faccessat" fs/open.c 355 470
-          r "stat.c hook area 1" fs/stat.c 372 420
-          r "stat.c fstat64/fstatat64" fs/stat.c 524 560
-          r "reboot.c" kernel/reboot.c 266 300
-          r "sys.c setresuid" kernel/sys.c 590 620
-          r "exec.c __do_execve_file awal" fs/exec.c 1728 1760
-          r "exec.c akhir __do_execve_file + hook" fs/exec.c 1870 1920
-          r "fs.h vfs_fstat" include/linux/fs.h 3160 3185
-          r "FinaSU preinit.c" /tmp/finasu/kernel/preinit/preinit.c 90 230
-          wc -c $O
-          cat $O
+          set +e
+          {
+            echo "##### 1. fs/open.c: sekitar hook lama (CONFIG_KSU_MANUAL_HOOK / ksu_handle_faccessat)"
+            grep -n -B6 -A6 "CONFIG_KSU_MANUAL_HOOK\|ksu_handle_faccessat" fs/open.c
+            echo
+            echo "##### 2. fs/open.c: SYSCALL_DEFINE faccessat dan access (lengkap)"
+            awk '/SYSCALL_DEFINE[34]\(faccessat/,/^}/' fs/open.c
+            echo "....."
+            awk '/SYSCALL_DEFINE2\(access,/,/^}/' fs/open.c
+            echo
+            echo "##### 3. fs/stat.c: sekitar hook lama (CONFIG_KSU_MANUAL_HOOK / ksu_handle_stat / ksu_handle_vfs_fstat)"
+            grep -n -B6 -A6 "CONFIG_KSU_MANUAL_HOOK\|ksu_handle_stat\|ksu_handle_vfs_fstat" fs/stat.c
+            echo
+            echo "##### 4. fs/stat.c: fungsi vfs_fstat (lengkap)"
+            awk '/^int vfs_fstat\(/,/^}/' fs/stat.c
+            echo "....."
+            echo "##### 5. fs/stat.c: SYSCALL_DEFINE2(stat ...) dan SYSCALL_DEFINE4(newfstatat ...) (lengkap)"
+            awk '/SYSCALL_DEFINE2\(stat,/,/^}/' fs/stat.c
+            echo "....."
+            awk '/SYSCALL_DEFINE[34]\(newfstatat/,/^}/' fs/stat.c
+            echo
+            echo "##### 6. fs/open.c dan fs/stat.c: semua baris yang menyebut ksu_"
+            grep -n "ksu_" fs/open.c
+            echo "-----"
+            grep -n "ksu_" fs/stat.c
+          } > report5.txt 2>&1
+          wc -l report5.txt
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload report
+        uses: actions/upload-artifact@v4
         with:
-          name: inspect-finasu-v7
-          path: inspect3.txt
+          name: inspect-report-5
+          path: report5.txt
