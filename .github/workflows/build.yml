@@ -125,8 +125,16 @@ jobs:
           done
           ls -la build/*.zip
 
+      - name: 📤 Upload kernel zip
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/DEMONITY_*.zip
+          archive: false
+          if-no-files-found: error
+
       - name: 📨 Send to Telegram
         if: success()
+        continue-on-error: true
         env:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -151,9 +159,10 @@ jobs:
           CAPTION=$(printf '<b>DEMONITY Kernel %s</b>\n%s | %s\n\n<b>Linux:</b> %s\n<b>Base:</b> FloppyKernel\n<b>Root:</b> %s\n<b>SUSFS:</b> %s\n<b>Size:</b> %s\n<b>Date:</b> %s (UTC)\n<b>MD5:</b> <code>%s</code>\n\nUnofficial build. Flash at your own risk, back up boot first.\n\n<b>Source:</b> github.com/%s\n<b>Credits:</b> FloppyKernel by @Flopster101 (GPL-2.0)' \
             "${{ inputs.version }}" "${{ inputs.device }}" "${{ matrix.variant }}" "$KVER" "$ROOT" "$SUSFS" "$SIZE" "$BUILD_DATE" "$MD5" "${{ github.repository }}")
           THREAD=()
-          if [ -n "$TG_THREAD" ]; then THREAD=(-F message_thread_id="$TG_THREAD"); fi
+          if [ -n "$TG_THREAD" ]; then THREAD=(--form-string message_thread_id="$TG_THREAD"); fi
           curl -sS --fail -o /dev/null \
-            -F chat_id="$TG_CHAT" "${THREAD[@]}" -F parse_mode=HTML -F document=@"$ZIP" -F caption="$CAPTION" \
+            --form-string chat_id="$TG_CHAT" "${THREAD[@]}" --form-string parse_mode=HTML \
+            -F document=@"$ZIP" --form-string caption="$CAPTION" \
             "https://api.telegram.org/bot${TG_TOKEN}/sendDocument"
           echo "✅ Sent to Telegram"
 
@@ -175,16 +184,10 @@ jobs:
             --data-urlencode text="$MSG" \
             "https://api.telegram.org/bot${TG_TOKEN}/sendMessage"
 
-      - name: 📤 Upload kernel zip
-        uses: actions/upload-artifact@v7
-        with:
-          path: build/DEMONITY_*.zip
-          archive: false
-          if-no-files-found: error
-
       - name: 📝 Upload build log
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: log-${{ matrix.variant }}-${{ inputs.device }}
+         
           path: build.log
