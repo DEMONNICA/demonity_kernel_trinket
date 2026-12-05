@@ -1,4 +1,4 @@
-name: Inspect XXKSU driver (quick)
+name: Inspect MamboSU driver (quick)
 
 on:
   workflow_dispatch:
@@ -6,31 +6,40 @@ on:
 jobs:
   inspect:
     runs-on: ubuntu-22.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           ref: floppy-unity
           fetch-depth: 1
 
+      - name: Clone RapliVx master and xxksu branch
+        run: |
+          git clone --depth=1 https://github.com/RapliVx/KernelSU /tmp/mambo-master
+          git clone --depth=1 --branch xxksu https://github.com/RapliVx/KernelSU /tmp/mambo-xxksu
+
       - name: Inspect
         run: |
           set +e
-          echo "=== 1. Mentions of MamboSU in drivers ==="
-          grep -rn -i "mambo" drivers/xxksu drivers/sukisu drivers/kernelsu drivers/su_variants.Kconfig | head -20
+          for R in /tmp/mambo-master /tmp/mambo-xxksu; do
+            echo
+            echo "################ $R ################"
+            git -C "$R" log -1 --format='commit %h (%cd) %s' --date=short
+            echo "--- kernel/ listing ---"
+            ls "$R/kernel"
+            echo "--- Makefile: version and manager signature ---"
+            grep -n -E "KSU_VERSION|EXPECTED_SIZE|EXPECTED_HASH|KSU_PACKAGE|SUSFS" "$R/kernel/Makefile" | head -30
+            echo "--- Kconfig head ---"
+            sed -n '1,70p' "$R/kernel/Kconfig"
+            echo "--- setup.sh ---"
+            sed -n '1,90p' "$R/kernel/setup.sh"
+            echo "--- mambo mentions in kernel/ ---"
+            grep -rn -i "mambo" "$R/kernel" | head -15
+          done
           echo
-          echo "=== 2. drivers/xxksu layout ==="
-          ls -la drivers/xxksu drivers/xxksu/kernel | head -60
+          echo "################ Your current drivers/xxksu ################"
+          sed -n '1,40p' drivers/xxksu/kernel/Makefile
           echo
-          echo "=== 3. su_variants.Kconfig ==="
-          cat drivers/su_variants.Kconfig
-          echo
-          echo "=== 4. Manager signature and version in xxksu ==="
-          grep -rn -i -E "expected_size|expected_hash|manager_sign|ksu_manager|KSU_VERSION|KERNEL_SU_VERSION|apk_sign" drivers/xxksu/kernel | head -40
-          echo
-          echo "=== 5. xxksu README and Kconfig head ==="
-          cat drivers/xxksu/README* 2>/dev/null | head -30
-          sed -n '1,60p' drivers/xxksu/kernel/Kconfig 2>/dev/null
-          echo
-          echo "=== 6. ckbuild.sh variant argument parsing (lines 100-215) ==="
-          sed -n '100,215p' build/ckbuild.sh
+          echo "################ Your SUSFS and kernel tree markers ################"
+          ls fs/susfs.c include/linux/susfs*.h 2>/dev/null
+          grep -n "susfs" fs/Makefile | head -5
