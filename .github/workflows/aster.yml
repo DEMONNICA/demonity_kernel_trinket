@@ -2,11 +2,22 @@ name: Build DEMONITY Ginkgo (Vanilla, untuk APatch/FolkPatch/Aster)
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Versi kernel (muncul di nama zip dan versi kernel)"
+        default: "v6.6.6.2"
+        required: true
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-22.04
     timeout-minutes: 360
+    env:
+      KVER: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Free disk space
         run: |
@@ -25,11 +36,14 @@ jobs:
           ref: floppy-unity
           fetch-depth: 1
 
-      - name: Rename kernel
+      - name: Rename kernel to DEMONITY
         run: |
           grep -rIl "LOCALVERSION" build arch/arm64/configs 2>/dev/null | xargs -r sed -i '/LOCALVERSION/ s/Floppy/DEMONITY/g'
           grep -rIl -- "-Floppy-" build 2>/dev/null | xargs -r sed -i 's/-Floppy-/-DEMONITY-/g'
-          sed -i 's/^FK_VER=.*/FK_VER="kp-test"/' build/ckbuild.sh
+          sed -i "s/^FK_VER=.*/FK_VER=\"${KVER}\"/" build/ckbuild.sh
+          # nama zip dan teks info build (baris berisi URL tidak disentuh)
+          sed -i '/http/! s/Floppy_/DEMONITY_/g; /http/! s/FloppyKernel/DEMONITY/g' build/ckbuild.sh
+          grep -n -i "floppy" build/ckbuild.sh | head -20 || true
 
       - name: Use DEMONITY installer (AnyKernel3 fork)
         run: |
@@ -67,18 +81,37 @@ jobs:
           done
           ls -la build/*.zip
 
+      - name: Finalize zip (nama + teks DEMONITY)
+        run: |
+          set -e
+          Z=$(ls build/*.zip | head -1)
+          rm -rf /tmp/zipwork && mkdir /tmp/zipwork
+          unzip -q "$Z" -d /tmp/zipwork
+          echo "=== sisa kata Floppy di file teks zip (sebelum) ==="
+          grep -rIn -i "floppy" /tmp/zipwork --exclude-dir=tools | head -30 || true
+          grep -rIl "Floppy" /tmp/zipwork --exclude-dir=tools | xargs -r sed -i '/http/! s/Floppy/DEMONITY/g'
+          echo "=== sisa (sesudah) ==="
+          grep -rIn -i "floppy" /tmp/zipwork --exclude-dir=tools | head -30 || true
+          FINAL="DEMONITY-ginkgo-Vanilla-${KVER}-$(date +%Y%m%d-%H%M).zip"
+          rm -f build/*.zip
+          (cd /tmp/zipwork && zip -qr9 "$GITHUB_WORKSPACE/build/$FINAL" .)
+          echo "FINAL=$FINAL" >> "$GITHUB_ENV"
+          ls -la build/*.zip
+
       - name: Show first errors
         if: always()
         run: |
           echo "=== 20 error pertama ==="
           grep -n -E "error:|Error [0-9]|undefined reference|No rule to make|can't open file" build.log | head -20 || true
 
-      - name: Upload kernel zip
-        uses: actions/upload-artifact@v4
-        with:
-          name: DEMONITY-ginkgo-kp-test
-          path: build/*.zip
-          if-no-files-found: error
+      - name: Publish zip (direct download, tidak dibungkus dua kali)
+        run: |
+          TAG="ginkgo-${KVER}-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" "build/$FINAL" \
+            --title "DEMONITY ${KVER} (ginkgo, Vanilla)" \
+            --notes "Build Vanilla untuk APatch/FolkPatch/Aster. KALLSYMS aktif." \
+            --prerelease
+          echo "Unduh dari: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
 
       - name: Upload build log
         if: always()
