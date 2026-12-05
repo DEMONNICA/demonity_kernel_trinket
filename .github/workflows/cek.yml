@@ -1,10 +1,10 @@
-name: Check KALLSYMS config (quick)
+name: Inspect KSU variants (quick)
 
 on:
   workflow_dispatch:
 
 jobs:
-  check:
+  inspect:
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
@@ -13,13 +13,22 @@ jobs:
           ref: floppy-unity
           fetch-depth: 1
 
-      - name: Which config files mention KALLSYMS
+      - name: Inspect
         run: |
-          echo "=== KALLSYMS in all config files ==="
-          grep -rn "KALLSYMS" arch/arm64/configs | grep -v "KALLSYMS_BASE_RELATIVE" || true
+          set +e
+          echo "=== 1. Variant config fragments ==="
+          for f in arch/arm64/configs/ksu.config arch/arm64/configs/sukisu.config arch/arm64/configs/xxksu.config; do
+            echo "--- $f ---"
+            cat "$f"
+          done
           echo
-          echo "=== Fragments merged per device (ckbuild.sh) ==="
-          grep -n -E "\.config|defconfig|merge_config|mitrinket|ginkgo|laurel" build/ckbuild.sh | head -80 || true
+          echo "=== 2. ckbuild.sh: variant handling ==="
+          grep -n -i -E "ksu|susfs|variant|addon|setup\.sh|raw\.githubusercontent|git clone|submodule|case |\) *$" build/ckbuild.sh | head -150
           echo
-          echo "=== Fragment files present ==="
-          ls arch/arm64/configs/*.config arch/arm64/configs/vendor/*.config
+          echo "=== 3. Git submodules and kernel driver folders ==="
+          cat .gitmodules 2>/dev/null
+          ls -d drivers/*su* drivers/*SU* drivers/kernelsu* 2>/dev/null
+          grep -n -i "ksu\|kernelsu" drivers/Kconfig drivers/Makefile 2>/dev/null
+          echo
+          echo "=== 4. KSU related config symbols across configs ==="
+          grep -rn "CONFIG_KSU" arch/arm64/configs | head -60
