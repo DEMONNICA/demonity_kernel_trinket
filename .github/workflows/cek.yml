@@ -1,4 +1,4 @@
-name: Inspect MamboSU driver (quick)
+name: Inspect MamboSU deep compare
 
 on:
   workflow_dispatch:
@@ -13,44 +13,83 @@ jobs:
           ref: floppy-unity
           fetch-depth: 1
 
-      - name: Clone RapliVx master and xxksu branch
-        run: |
-          git clone --depth=1 https://github.com/RapliVx/KernelSU /tmp/mambo-master
-          git clone --depth=1 --branch xxksu https://github.com/RapliVx/KernelSU /tmp/mambo-xxksu
+      - name: Clone RapliVx xxksu branch
+        run: git clone --depth=1 --branch xxksu https://github.com/RapliVx/KernelSU /tmp/rv
 
-      - name: Inspect
+      - name: Deep compare
         run: |
           set +e
+          OLD=drivers/xxksu/kernel
+          NEW=/tmp/rv/kernel
           {
-            for R in /tmp/mambo-master /tmp/mambo-xxksu; do
-              echo
-              echo "################ $R ################"
-              git -C "$R" log -1 --format='commit %h (%cd) %s' --date=short
-              echo "--- kernel/ listing ---"
-              ls "$R/kernel"
-              echo "--- Makefile: version and manager signature ---"
-              grep -n -E "KSU_VERSION|EXPECTED_SIZE|EXPECTED_HASH|KSU_PACKAGE|SUSFS" "$R/kernel/Makefile" | head -30
-              echo "--- Kconfig head ---"
-              sed -n '1,70p' "$R/kernel/Kconfig"
-              echo "--- setup.sh ---"
-              sed -n '1,90p' "$R/kernel/setup.sh"
-              echo "--- mambo mentions in kernel/ ---"
-              grep -rn -i "mambo" "$R/kernel" | head -15
-            done
-            echo
-            echo "################ Your current drivers/xxksu ################"
-            sed -n '1,40p' drivers/xxksu/kernel/Makefile
-            echo
-            echo "################ Your SUSFS and kernel tree markers ################"
-            ls fs/susfs.c include/linux/susfs*.h 2>/dev/null
-            grep -n "susfs" fs/Makefile | head -5
-          } 2>&1 | tee inspect-mambosu.txt
-          wc -l inspect-mambosu.txt
+            echo "################ 0. Versions ################"
+            git -C /tmp/rv log -1 --format='RapliVx xxksu: %h (%cd) %s' --date=short
+            grep -n "KSU_VERSION" $OLD/Makefile $NEW/Makefile
 
-      - name: Upload log as a single text file
+            echo
+            echo "################ 1. File level diff (your driver vs RapliVx) ################"
+            diff -rq $OLD $NEW | sed "s#$OLD#YOURS#g; s#$NEW#RAPLI#g" | sort | head -150
+            echo
+            echo "changed lines total: $(diff -ru $OLD $NEW | grep -c '^[+-][^+-]')"
+
+            echo
+            echo "################ 2. Makefile diff ################"
+            diff -u $OLD/Makefile $NEW/Makefile
+
+            echo
+            echo "################ 3. Kconfig diff ################"
+            diff -u $OLD/Kconfig $NEW/Kconfig
+
+            echo
+            echo "################ 4. Config symbols in new Kconfig not set in your xxksu.config ################"
+            for s in $(grep -oE '^config [A-Z0-9_]+' $NEW/Kconfig | awk '{print "CONFIG_"$2}'); do
+              grep -q "$s[= ]" arch/arm64/configs/xxksu.config || echo "$s"
+            done
+
+            echo
+            echo "################ 5. SUSFS identifiers used by each driver but missing in your kernel ################"
+            for D in $OLD $NEW; do
+              echo "--- $D ---"
+              for id in $(grep -rhoE '\bsusfs_[a-zA-Z0-9_]+' $D | sort -u); do
+                grep -rqw "$id" include/linux/susfs.h include/linux/susfs_def.h fs/susfs.c fs/namei.c fs/namespace.c fs/proc 2>/dev/null || echo "missing: $id"
+              done
+            done
+
+            echo
+            echo "################ 6. CONFIG_KSU_SUSFS* symbols used in drivers vs defined in your kernel ################"
+            for D in $OLD $NEW; do
+              echo "--- $D ---"
+              for c in $(grep -rhoE 'CONFIG_KSU_SUSFS[A-Z0-9_]*' $D | sort -u); do
+                n=${c#CONFIG_}
+                grep -rqE "^config $n\b" --include=Kconfig* . 2>/dev/null || echo "undefined in kernel Kconfig: $c"
+              done
+            done
+
+            echo
+            echo "################ 7. Kernel headers included by drivers that do not exist in this tree ################"
+            for D in $OLD $NEW; do
+              echo "--- $D ---"
+              for h in $(grep -rhoE '#include <[^>]+>' $D | sed 's/#include <//; s/>//' | sort -u); do
+                [ -f include/$h ] || [ -f arch/arm64/include/$h ] || [ -f include/uapi/$h ] || [ -f arch/arm64/include/uapi/$h ] || [ -f include/generated/$h ] || echo "not in tree: $h"
+              done
+            done
+
+            echo
+            echo "################ 8. New driver: supercall and hook files ################"
+            ls $NEW/supercall $NEW/hook $NEW/manager $NEW/feature
+            echo
+            echo "################ 9. Your Kconfig (full) ################"
+            cat $OLD/Kconfig
+            echo
+            echo "################ 10. New Kconfig (full) ################"
+            cat $NEW/Kconfig
+          } 2>&1 | tee mambosu-deep.txt
+          wc -l mambosu-deep.txt
+
+      - name: Upload report as a single text file
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          path: inspect-mambosu.txt
+          path: mambosu-deep.txt
           archive: false
           if-no-files-found: error
