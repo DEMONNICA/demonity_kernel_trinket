@@ -1,4 +1,4 @@
-name: Inspect KSU variants (quick)
+name: Inspect XXKSU driver (quick)
 
 on:
   workflow_dispatch:
@@ -16,19 +16,21 @@ jobs:
       - name: Inspect
         run: |
           set +e
-          echo "=== 1. Variant config fragments ==="
-          for f in arch/arm64/configs/ksu.config arch/arm64/configs/sukisu.config arch/arm64/configs/xxksu.config; do
-            echo "--- $f ---"
-            cat "$f"
-          done
+          echo "=== 1. Mentions of MamboSU in drivers ==="
+          grep -rn -i "mambo" drivers/xxksu drivers/sukisu drivers/kernelsu drivers/su_variants.Kconfig | head -20
           echo
-          echo "=== 2. ckbuild.sh: variant handling ==="
-          grep -n -i -E "ksu|susfs|variant|addon|setup\.sh|raw\.githubusercontent|git clone|submodule|case |\) *$" build/ckbuild.sh | head -150
+          echo "=== 2. drivers/xxksu layout ==="
+          ls -la drivers/xxksu drivers/xxksu/kernel | head -60
           echo
-          echo "=== 3. Git submodules and kernel driver folders ==="
-          cat .gitmodules 2>/dev/null
-          ls -d drivers/*su* drivers/*SU* drivers/kernelsu* 2>/dev/null
-          grep -n -i "ksu\|kernelsu" drivers/Kconfig drivers/Makefile 2>/dev/null
+          echo "=== 3. su_variants.Kconfig ==="
+          cat drivers/su_variants.Kconfig
           echo
-          echo "=== 4. KSU related config symbols across configs ==="
-          grep -rn "CONFIG_KSU" arch/arm64/configs | head -60
+          echo "=== 4. Manager signature and version in xxksu ==="
+          grep -rn -i -E "expected_size|expected_hash|manager_sign|ksu_manager|KSU_VERSION|KERNEL_SU_VERSION|apk_sign" drivers/xxksu/kernel | head -40
+          echo
+          echo "=== 5. xxksu README and Kconfig head ==="
+          cat drivers/xxksu/README* 2>/dev/null | head -30
+          sed -n '1,60p' drivers/xxksu/kernel/Kconfig 2>/dev/null
+          echo
+          echo "=== 6. ckbuild.sh variant argument parsing (lines 100-215) ==="
+          sed -n '100,215p' build/ckbuild.sh
