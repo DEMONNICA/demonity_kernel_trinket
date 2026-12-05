@@ -1,0 +1,25 @@
+name: Check KALLSYMS config (quick)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: floppy-unity
+          fetch-depth: 1
+
+      - name: Which config files mention KALLSYMS
+        run: |
+          echo "=== KALLSYMS in all config files ==="
+          grep -rn "KALLSYMS" arch/arm64/configs | grep -v "KALLSYMS_BASE_RELATIVE" || true
+          echo
+          echo "=== Fragments merged per device (ckbuild.sh) ==="
+          grep -n -E "\.config|defconfig|merge_config|mitrinket|ginkgo|laurel" build/ckbuild.sh | head -80 || true
+          echo
+          echo "=== Fragment files present ==="
+          ls arch/arm64/configs/*.config arch/arm64/configs/vendor/*.config
