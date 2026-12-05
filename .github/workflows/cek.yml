@@ -21,25 +21,36 @@ jobs:
       - name: Inspect
         run: |
           set +e
-          for R in /tmp/mambo-master /tmp/mambo-xxksu; do
+          {
+            for R in /tmp/mambo-master /tmp/mambo-xxksu; do
+              echo
+              echo "################ $R ################"
+              git -C "$R" log -1 --format='commit %h (%cd) %s' --date=short
+              echo "--- kernel/ listing ---"
+              ls "$R/kernel"
+              echo "--- Makefile: version and manager signature ---"
+              grep -n -E "KSU_VERSION|EXPECTED_SIZE|EXPECTED_HASH|KSU_PACKAGE|SUSFS" "$R/kernel/Makefile" | head -30
+              echo "--- Kconfig head ---"
+              sed -n '1,70p' "$R/kernel/Kconfig"
+              echo "--- setup.sh ---"
+              sed -n '1,90p' "$R/kernel/setup.sh"
+              echo "--- mambo mentions in kernel/ ---"
+              grep -rn -i "mambo" "$R/kernel" | head -15
+            done
             echo
-            echo "################ $R ################"
-            git -C "$R" log -1 --format='commit %h (%cd) %s' --date=short
-            echo "--- kernel/ listing ---"
-            ls "$R/kernel"
-            echo "--- Makefile: version and manager signature ---"
-            grep -n -E "KSU_VERSION|EXPECTED_SIZE|EXPECTED_HASH|KSU_PACKAGE|SUSFS" "$R/kernel/Makefile" | head -30
-            echo "--- Kconfig head ---"
-            sed -n '1,70p' "$R/kernel/Kconfig"
-            echo "--- setup.sh ---"
-            sed -n '1,90p' "$R/kernel/setup.sh"
-            echo "--- mambo mentions in kernel/ ---"
-            grep -rn -i "mambo" "$R/kernel" | head -15
-          done
-          echo
-          echo "################ Your current drivers/xxksu ################"
-          sed -n '1,40p' drivers/xxksu/kernel/Makefile
-          echo
-          echo "################ Your SUSFS and kernel tree markers ################"
-          ls fs/susfs.c include/linux/susfs*.h 2>/dev/null
-          grep -n "susfs" fs/Makefile | head -5
+            echo "################ Your current drivers/xxksu ################"
+            sed -n '1,40p' drivers/xxksu/kernel/Makefile
+            echo
+            echo "################ Your SUSFS and kernel tree markers ################"
+            ls fs/susfs.c include/linux/susfs*.h 2>/dev/null
+            grep -n "susfs" fs/Makefile | head -5
+          } 2>&1 | tee inspect-mambosu.txt
+          wc -l inspect-mambosu.txt
+
+      - name: Upload log as a single text file
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          path: inspect-mambosu.txt
+          archive: false
+          if-no-files-found: error
