@@ -86,10 +86,10 @@ jobs:
           } 2>&1 | tee mambosu-deep.txt
           wc -l mambosu-deep.txt
 
-      - name: Upload report as a single text file
+      - name: Upload report (zip, downloads as a file)
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
+          name: mambosu-deep
           path: mambosu-deep.txt
-          archive: false
           if-no-files-found: error
