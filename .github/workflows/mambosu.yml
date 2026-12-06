@@ -31,6 +31,28 @@ on:
         type: boolean
         default: false
 
+name: Build DEMONITY MamboSU (test)
+
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        type: choice
+        default: "ginkgo"
+        options:
+          - ginkgo
+          - mitrinket
+          - laurel_sprout
+      version:
+        default: "v666.1"
+      mambosu_ref:
+        description: "RapliVx xxksu commit or branch"
+        default: "95d8c89"
+      telegram:
+        description: "Also send the zip to Telegram"
+        type: boolean
+        default: false
+
 jobs:
   build:
     name: 🚀 Build MamboSU (${{ inputs.device }})
