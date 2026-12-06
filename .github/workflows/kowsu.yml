@@ -1,0 +1,185 @@
+name: Build DEMONITY KowSU
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Kernel version label"
+        required: true
+        default: "v666.1"
+        type: string
+      device:
+        description: "Target device"
+        required: true
+        default: "mitrinket"
+        type: choice
+        options:
+          - mitrinket
+          - ginkgo
+          - laurel_sprout
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demonity-kowsu-${{ github.ref }}-${{ inputs.device }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: "Build DEMONITY KowSU (${{ inputs.device }})"
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+          df -h /
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev ccache cpio \
+            zip curl git lz4 xz-utils python3 build-essential \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+          echo "Dependencies installed"
+
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          ref: floppy-unity
+          fetch-depth: 1
+
+      - name: Set up official KowSU source
+        run: |
+          set -euo pipefail
+          curl -LSs https://raw.githubusercontent.com/KOWX712/KernelSU/master/kernel/setup.sh \
+            -o /tmp/kowsu-setup.sh
+          bash /tmp/kowsu-setup.sh master
+          test -d KernelSU/kernel
+          test -f drivers/kernelsu/Kconfig
+          grep -q 'CONFIG_KSU' KernelSU/kernel/Kconfig
+          echo "KowSU source integrated from KOWX712/KernelSU (master)"
+
+      - name: Configure a KowSU-only build mode (no SUSFS)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          ck = Path("build/ckbuild.sh")
+          src = ck.read_text()
+
+          replacements = [
+              ("DO_XXKSU=0\n", "DO_XXKSU=0\nDO_KOWSU=0\n"),
+              ('    if [[ "$arg" == *x* ]]; then\n        log_info "XXKSU argument passed, an XXKSU build will be made"\n        DO_XXKSU=1\n    fi\n',
+               '    if [[ "$arg" == *x* ]]; then\n        log_info "XXKSU argument passed, an XXKSU build will be made"\n        DO_XXKSU=1\n    fi\n    if [[ "$arg" == *w* ]]; then\n        log_info "KowSU argument passed, a KowSU build will be made"\n        DO_KOWSU=1\n    fi\n'),
+              ('[ "$DO_XXKSU" == "1" ] && KSU_COUNT=$((KSU_COUNT + 1))\n',
+               '[ "$DO_XXKSU" == "1" ] && KSU_COUNT=$((KSU_COUNT + 1))\n[ "$DO_KOWSU" == "1" ] && KSU_COUNT=$((KSU_COUNT + 1))\n'),
+              ('    CK_TYPE="XXKSU-SUSFS"\n    CK_TYPE_SHORT="XXK"\nelse\n',
+               '    CK_TYPE="XXKSU-SUSFS"\n    CK_TYPE_SHORT="XXK"\nelif [ "$DO_KOWSU" == "1" ]; then\n    CK_TYPE="KowSU"\n    CK_TYPE_SHORT="KW"\nelse\n'),
+          ]
+          for old, new in replacements:
+              count = src.count(old)
+              if count != 1:
+                  raise SystemExit(f"Expected exactly one ckbuild.sh match, got {count}: {old[:80]!r}")
+              src = src.replace(old, new, 1)
+          ck.write_text(src)
+
+          build = Path("build/scripts/build.sh")
+          src = build.read_text()
+          old = '[[ "$DO_XXKSU" == "1" ]]; then\n'
+          new = '[[ "$DO_XXKSU" == "1" ]] || [[ "$DO_KOWSU" == "1" ]]; then\n'
+          if src.count(old) != 1:
+              raise SystemExit("Could not safely locate SU regenerate guard in build/scripts/build.sh")
+          src = src.replace(old, new, 1)
+
+          old = '        [[ "$DO_XXKSU" == "1" ]] && FRAGMENTS="$FRAGMENTS xxksu.config"\n'
+          new = old + '        [[ "$DO_KOWSU" == "1" ]] && FRAGMENTS="$FRAGMENTS kowsu.config"\n'
+          if src.count(old) != 1:
+              raise SystemExit("Could not safely locate XXKSU config-fragment line")
+          src = src.replace(old, new, 1)
+          build.write_text(src)
+
+          Path("arch/arm64/configs/kowsu.config").write_text(
+              "# KowSU kernel configuration (intentionally no SUSFS options)\n"
+              "CONFIG_KSU=y\n"
+          )
+          print("Added isolated KowSU build flag and a SUSFS-free config fragment.")
+          PY
+
+      - name: Set DEMONITY version and AnyKernel3 source
+        run: |
+          set -euo pipefail
+          sed -i 's/^FK_VER=.*/FK_VER="${{ inputs.version }}"/' build/ckbuild.sh
+          NEW="https://github.com/DEMONNICA/AnyKernel3-trinket"
+          sed -i "s#^AK3_URL=.*#AK3_URL=\"$NEW\"#" build/ckbuild.sh
+          grep -rIl "AnyKernel3" build 2>/dev/null | xargs -r sed -i \
+            -e "s#https://github.com/Flopster101/AnyKernel3[A-Za-z0-9._-]*#$NEW#g" \
+            -e "s#https://github.com/FlopKernel-Series/AnyKernel3-trinket#$NEW#g"
+          echo "Version and installer source configured"
+
+      - name: Build DEMONITY KowSU kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 0 > ../chat
+          echo 0 > ../chat_test
+          echo 0 > ../bot_token
+
+          export KBUILD_BUILD_USER=DEMONITY
+          export KBUILD_BUILD_HOST=DEMONITY-CI
+
+          chmod +x build/ckbuild.sh
+          for attempt in 1 2 3; do
+            rm -f build/*.zip
+            set +e
+            bash build/ckbuild.sh "${{ inputs.device }}" w 2>&1 | tee build.log
+            status=${PIPESTATUS[0]}
+            set -e
+
+            if [ "$status" -eq 0 ] && compgen -G "build/Floppy_*.zip" >/dev/null; then
+              break
+            fi
+
+            if [ "$attempt" -lt 3 ] && grep -qE "not in gzip format|Error is not recoverable" build.log; then
+              echo "Toolchain download failed; retrying attempt $attempt"
+              rm -rf ../toolchains
+              sleep 20
+            else
+              exit "$status"
+            fi
+          done
+
+          CFG="$(find out -maxdepth 2 -name .config -print -quit)"
+          test -n "$CFG"
+          grep -q '^CONFIG_KSU=y' "$CFG"
+          grep -q '^CONFIG_KPROBES=y' "$CFG"
+          grep -q '^CONFIG_EXT4_FS=y' "$CFG"
+          if grep -q '^CONFIG_KSU_SUSFS=y' "$CFG"; then
+            echo "Unexpected SUSFS config detected in KowSU build"
+            exit 1
+          fi
+
+          for f in build/Floppy_*.zip; do
+            [ -e "$f" ] || continue
+            mv "$f" "build/$(basename "$f" | sed 's/^Floppy_/DEMONITY_/')"
+          done
+          ls -lh build/DEMONITY_*.zip
+
+      - name: Upload KowSU kernel zip
+        uses: actions/upload-artifact@v7
+        with:
+          name: DEMONITY-KowSU-${{ inputs.device }}-${{ inputs.version }}
+          path: build/DEMONITY_*.zip
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: log-KowSU-${{ inputs.device }}
+          path: build.log
+          if-no-files-found: ignore
