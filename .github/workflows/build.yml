@@ -11,6 +11,7 @@ on:
           - KSUNext-SUSFS
           - BakaSU-SUSFS
           - XXKSU-SUSFS
+          - MamboSU
           - ALL
       version:
         default: "v666.1"
@@ -33,7 +34,7 @@ jobs:
         name: 🧩 Generate variant matrix
         run: |
           if [ "${{ inputs.variant }}" = "ALL" ]; then
-            echo 'matrix=["Vanilla","KSUNext-SUSFS","BakaSU-SUSFS","XXKSU-SUSFS"]' >> "$GITHUB_OUTPUT"
+            echo 'matrix=["Vanilla","KSUNext-SUSFS","BakaSU-SUSFS","XXKSU-SUSFS","MamboSU"]' >> "$GITHUB_OUTPUT"
           else
             echo 'matrix=["${{ inputs.variant }}"]' >> "$GITHUB_OUTPUT"
           fi
@@ -84,6 +85,30 @@ jobs:
             -e "s#https://github.com/FlopKernel-Series/AnyKernel3-trinket#$NEW#g"
           echo "✅ Installer set"
 
+      - name: 🪇 Use MamboSU driver (MamboSU only)
+        if: matrix.variant == 'MamboSU'
+        env:
+          MAMBOSU_REF: 95d8c89
+        run: |
+          set -e
+          git clone --filter=blob:none --no-checkout --branch xxksu https://github.com/RapliVx/KernelSU /tmp/mambosu
+          git -C /tmp/mambosu checkout "$MAMBOSU_REF"
+          D=/tmp/mambosu/kernel
+          test -f "$D/Makefile"
+          grep -q 'com.rapli.mambosu' "$D/Makefile"
+          echo "Driver commit : $(git -C /tmp/mambosu log -1 --format='%h (%cd) %s' --date=short)"
+          echo "KSU_VERSION   : $(grep -oE 'KSU_VERSION=[0-9]+' "$D/Makefile" | head -1)"
+          rm -rf drivers/xxksu/kernel
+          cp -r "$D" drivers/xxksu/kernel
+          grep -v -E 'KSU_SUSFS|KSU_KPROBES_KSUD' arch/arm64/configs/xxksu.config > /tmp/mambosu.config
+          mv /tmp/mambosu.config arch/arm64/configs/xxksu.config
+          grep -q 'CK_TYPE="XXKSU-SUSFS"' build/ckbuild.sh
+          grep -q 'CK_TYPE_SHORT="XXK"' build/ckbuild.sh
+          sed -i 's/CK_TYPE="XXKSU-SUSFS"/CK_TYPE="MamboSU"/; s/CK_TYPE_SHORT="XXK"/CK_TYPE_SHORT="MBS"/' build/ckbuild.sh
+          echo "--- xxksu.config used for this build ---"
+          cat arch/arm64/configs/xxksu.config
+          echo "✅ MamboSU driver installed"
+
       - name: 🔨 Build kernel (ckbuild.sh)
         run: |
           echo 0 > ../chat
@@ -98,6 +123,7 @@ jobs:
             KSUNext-SUSFS)  ARG="k" ;;
             BakaSU-SUSFS)   ARG="s" ;;
             XXKSU-SUSFS)    ARG="x" ;;
+            MamboSU)        ARG="x" ;;
           esac
 
           chmod +x build/ckbuild.sh
@@ -118,6 +144,37 @@ jobs:
           ls -la build/*.zip
           echo "✅ Build finished"
 
+      - name: 🔎 Verify KALLSYMS for KernelPatch (Vanilla only)
+        if: matrix.variant == 'Vanilla'
+        run: |
+          CFG=$(find out -maxdepth 2 -name .config | head -1)
+          if [ -z "$CFG" ]; then
+            echo "❌ Build config not found: cannot verify KALLSYMS."
+            exit 1
+          fi
+          grep -E '^CONFIG_KALLSYMS(_ALL)?=y' "$CFG"
+          grep -q '^CONFIG_KALLSYMS=y' "$CFG" && grep -q '^CONFIG_KALLSYMS_ALL=y' "$CFG"
+          echo "✅ KALLSYMS requirements verified"
+
+      - name: 🔎 Verify MamboSU driver (MamboSU only)
+        if: matrix.variant == 'MamboSU'
+        run: |
+          CFG=$(find out -maxdepth 2 -name .config | head -1)
+          test -n "$CFG"
+          grep -E '^CONFIG_KSU(_XXKSU|_TAMPER_SYSCALL_TABLE)?=y' "$CFG"
+          grep -q '^CONFIG_KSU=y' "$CFG"
+          grep -q '^CONFIG_KSU_XXKSU=y' "$CFG"
+          grep -q '^CONFIG_KSU_TAMPER_SYSCALL_TABLE=y' "$CFG"
+          if grep -q '^CONFIG_KSU_SUSFS=y' "$CFG"; then
+            echo "❌ SUSFS is unexpectedly enabled in a MamboSU build."
+            exit 1
+          fi
+          if [ -f out/vmlinux ]; then
+            echo "MamboSU package string occurrences in vmlinux: $(grep -c -a 'com.rapli.mambosu' out/vmlinux)"
+            grep -q -a 'com.rapli.mambosu' out/vmlinux
+          fi
+          echo "✅ MamboSU driver verified"
+
       - name: 🏷️ Rename zip to DEMONITY
         run: |
           for f in build/Floppy_*.zip; do
@@ -125,10 +182,333 @@ jobs:
           done
           ls -la build/*.zip
 
+      - name: ✨ Tidy installer messages (DEMONITY)
+        continue-on-error: true
+        run: |
+          python3 - << 'PYEOF'
+          import glob, re, sys, zipfile, os
+
+          ZIPS = glob.glob(sys.argv[1] if len(sys.argv) > 1 else 'build/DEMONITY_*.zip')
+
+          TEMPLATE = r'''### AnyKernel3 Ramdisk Mod Script
+          ## osm0sis @ xda-developers
+
+          @@PROPERTIES@@
+
+          boot_attributes() {
+          set_perm_recursive 0 0 755 644 $RAMDISK/*;
+          set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
+          }
+
+          BLOCK=/dev/block/by-name/boot;
+          IS_SLOT_DEVICE=0;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
+          NO_BLOCK_DISPLAY=1;
+
+          . tools/ak3-core.sh;
+
+          split_boot;
+
+          ui_print "Checking your ROM...";
+
+          do_patch=1;
+          if [ ! -e /vendor/etc/fstab.qcom ]; then
+            if [ -e /dev/block/by-name/vendor ]; then
+              mount /dev/block/by-name/vendor /vendor
+              if [ $? -ne 0 ]; then
+                do_patch=0
+              fi
+            else
+              mount /vendor
+              if [ $? -ne 0 ]; then
+                do_patch=0
+              fi
+            fi
+          fi
+
+          if [ $do_patch -eq 1 ]; then
+            if grep "first_stage_mount" /vendor/etc/fstab.qcom | grep -E -q '(/system|/vendor)'; then
+              ui_print "  Init type     : two-stage (cmdline patched)"
+              patch_cmdline "tsinit" "tsinit"
+            else
+              ui_print "  Init type     : legacy (no patch needed)"
+            fi
+          else
+            ui_print "  Init type     : unknown (vendor not mounted, patch skipped)"
+          fi
+
+          cache_mounted=0;
+          if mountpoint -q /cache 2>/dev/null; then
+            cache_mounted=1;
+          else
+            if mount /cache 2>/dev/null; then
+              cache_mounted=1;
+            fi
+          fi
+
+          fk_feat_legacy_timestamp=0
+          if [ "$cache_mounted" -eq 1 ] && [ -f /cache/fk_feat ]; then
+            if grep -q "no_init_protection" /cache/fk_feat 2>/dev/null; then
+              ui_print "  Feature       : kill init protection (restored)"
+              patch_cmdline "no_init_protection" "no_init_protection=1"
+            fi
+            if grep -q "legacy_timestamp_source" /cache/fk_feat 2>/dev/null; then
+              ui_print "  Feature       : legacy timestamp source (restored)"
+              patch_cmdline "legacy_timestamp_source" "legacy_timestamp_source=1"
+              fk_feat_legacy_timestamp=1
+            fi
+            if grep -q "uname_bpf_spoof" /cache/fk_feat 2>/dev/null; then
+              ui_print "  Feature       : Linux version spoofing for BPF (restored)"
+              patch_cmdline "uname_bpf_spoof" "uname_bpf_spoof=1"
+            fi
+            if grep -q "no_msm_perf_boost" /cache/fk_feat 2>/dev/null; then
+              ui_print "  Feature       : disable MSM performance boost (restored)"
+              patch_cmdline "no_msm_perf_boost" "no_msm_perf_boost=1"
+            fi
+            if grep -q "warm_reboot" /cache/fk_feat 2>/dev/null; then
+              ui_print "  Feature       : forced warm reboot (restored)"
+              patch_cmdline "warm_reboot" "warm_reboot=1"
+            fi
+          fi
+
+          if [ -f /vendor/build.prop ]; then
+            if grep -q -E 'MINT|mintdevice' /vendor/build.prop; then
+              ui_print "  Note          : HyperMINT ROM detected, you might need the BpfSpoof patch"
+            fi
+          fi
+
+          if [ -f /vendor/bin/hw/android.hardware.ir-service.lineage ]; then
+            ui_print "  IR HAL        : LIRC (Lineage)"
+          else
+            ui_print "  IR HAL        : legacy spidev (patched)"
+            patch_cmdline "legacy_ir_hal" "legacy_ir_hal=1"
+          fi
+
+          if [ "$fk_feat_legacy_timestamp" -eq 0 ]; then
+            android_ver=$(file_getprop /system/build.prop ro.build.version.release)
+            android_ver=${android_ver%%.*}
+            if [ "$android_ver" -le 11 ] 2>/dev/null; then
+              patch_cmdline "legacy_timestamp_source" "legacy_timestamp_source=1"
+              ui_print "  Timestamp fix : enabled (Android 11 or lower)"
+            else
+              patch_cmdline "legacy_timestamp_source" "legacy_timestamp_source=0"
+              ui_print "  Timestamp fix : not needed"
+            fi
+          fi
+
+          ui_print " ";
+          ui_print "Flashing kernel...";
+          ui_print "  Boot partition : $BLOCK";
+          flash_boot;
+          ui_print "  DTBO           : flashing...";
+          flash_dtbo;
+          '''
+
+          UB = [
+           ('  ui_print "Checking device...";\n', '  ui_print "Checking your device...";\n'),
+           ('        ui_print "$testname" " ";\n', '        ui_print "  Device        : $testname";\n'),
+           ('  ui_print "Checking Android version...";\n', ''),
+           ('    ui_print "$android_ver" " ";\n', '    ui_print "  Android       : $android_ver" " ";\n'),
+           ('ui_print "Installing...";\n', ''),
+           ('ui_print " " "Done!";', 'ui_print " " "Done! Reboot system to start using DEMONITY.";'),
+          ]
+          CORE = [
+           ('ui_print " " "Splitting Image.gz-dtb into Image.gz + dtb...";', 'ui_print "  Splitting Image.gz-dtb into Image.gz + dtb...";'),
+           ('ui_print " " "Split successful";', 'ui_print "  Split successful";'),
+           ('ui_print " " "Using combined Image.gz-dtb for header v$HEADER_VER"', 'ui_print "  Using combined Image.gz-dtb for header v$HEADER_VER"'),
+           ('ui_print " " "Using separate Image.gz + dtb for header v2"', 'ui_print "  Using separate Image.gz + dtb for header v2"'),
+           ('ui_print " " "Using auto-detected kernel for header v$HEADER_VER"', 'ui_print "  Using auto-detected kernel for header v$HEADER_VER"'),
+          ]
+
+          def apply(name, text, edits):
+              for old, new in edits:
+                  if text.count(old) == 1:
+                      text = text.replace(old, new)
+                  else:
+                      print(f'WARN: pattern not found or not unique in {name}, skipped: {old.strip()[:60]}')
+              return text
+
+          if not ZIPS:
+              print('WARN: DEMONITY zip not found, step skipped'); sys.exit(0)
+
+          for z in ZIPS:
+              tmp = z + '.tmp'
+              with zipfile.ZipFile(z) as zin, zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as zout:
+                  for info in zin.infolist():
+                      data = zin.read(info.filename)
+                      n = info.filename
+                      try:
+                          if n == 'META-INF/com/google/android/update-binary':
+                              data = apply(n, data.decode(), UB).encode()
+                          elif n == 'tools/ak3-core.sh':
+                              data = apply(n, data.decode(), CORE).encode()
+                          elif n == 'anykernel.sh':
+                              orig = data.decode()
+                              m = re.search(r"properties\(\) \{ '.*?'; \} # end properties", orig, re.S)
+                              if m:
+                                  data = TEMPLATE.replace('@@PROPERTIES@@', m.group(0).replace(' # end properties', '').replace('DEMONITYKernel', 'FloppyKernel')).encode()
+                              else:
+                                  print('WARN: properties block not found, anykernel.sh skipped')
+                      except Exception as e:
+                          print(f'WARN: failed to process {n}: {e}')
+                      zout.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
+              os.replace(tmp, z)
+              print('OK: installer messages tidied in', os.path.basename(z))
+          PYEOF
+
       - name: 📤 Upload kernel zip
         uses: actions/upload-artifact@v7
         with:
           path: build/DEMONITY_*.zip
+          archive: false
+          if-no-files-found: error
+
+      - name: 🧰 Build boot flasher template (Vanilla only)
+        if: matrix.variant == 'Vanilla'
+        run: |
+          set -e
+          T="$(mktemp -d)"
+          D="$T/META-INF/com/google/android"
+          mkdir -p "$D" flasher
+          cat > "$D/updater-script" <<'EOF'
+          #MAGISK
+          EOF
+          cat > "$D/update-binary" <<'EOF'
+          #!/sbin/sh
+          OUTFD=$2
+          ZIP=$3
+
+          say() {
+            echo "ui_print $1" > /proc/self/fd/$OUTFD
+            echo "ui_print" > /proc/self/fd/$OUTFD
+          }
+
+          stop_with() {
+            say " "
+            say "Operation stopped: $1"
+            say "The boot partition was not modified."
+            exit 1
+          }
+
+          show_usage() {
+            say " "
+            say "How to use this package"
+            say "1. Flash the DEMONITY Vanilla kernel and boot Android."
+            say "2. Reboot to recovery, choose Backup, select only Boot"
+            say "   and swipe to start. The image is saved as boot.emmc.win"
+            say "   in TWRP/BACKUPS on internal storage."
+            say "3. Copy boot.emmc.win out of that folder and rename it"
+            say "   to boot.img."
+            say "4. Open boot.img with APatch, FolkPatch or Aster, patch"
+            say "   it and choose your own SuperKey."
+            say "5. Rename the patched image to boot.img and add it to"
+            say "   the root of this zip using a file manager."
+            say "6. Flash this zip in recovery and reboot."
+            say " "
+            say "This package also saves a backup of the current boot"
+            say "partition to internal storage before writing. To restore"
+            say "it, use Install > Install Image > Boot in recovery."
+            say " "
+            say "Never patch an image that is already patched."
+          }
+
+          say "=============================================="
+          say "  DEMONITY Boot Image Flasher"
+          say "  For APatch, FolkPatch and Aster users"
+          say "=============================================="
+
+          mkdir -p /tmp/kpflash
+          unzip -o "$ZIP" boot.img -d /tmp/kpflash >/dev/null 2>&1
+          if [ ! -f /tmp/kpflash/boot.img ]; then
+            show_usage
+            stop_with "boot.img was not found in this package."
+          fi
+
+          IMG=/tmp/kpflash/boot.img
+          BOOT=""
+          for p in /dev/block/bootdevice/by-name/boot /dev/block/by-name/boot; do
+            if [ -e "$p" ]; then
+              BOOT="$p"
+              break
+            fi
+          done
+          [ -z "$BOOT" ] && stop_with "the boot partition could not be located."
+
+          ISIZE=$(wc -c < "$IMG")
+          PSIZE=$(blockdev --getsize64 "$BOOT" 2>/dev/null)
+          say "Boot partition : $BOOT"
+          say "Image size     : $ISIZE bytes"
+          [ -n "$PSIZE" ] && say "Partition size : $PSIZE bytes"
+
+          MAGIC=$(dd if="$IMG" bs=8 count=1 2>/dev/null)
+          [ "$MAGIC" = "ANDROID!" ] || stop_with "boot.img is not a valid Android boot image."
+          [ "$ISIZE" -lt 1000000 ] && stop_with "boot.img is too small and appears to be corrupted."
+          if [ -n "$PSIZE" ] && [ "$ISIZE" -gt "$PSIZE" ]; then
+            stop_with "boot.img is larger than the boot partition."
+          fi
+
+          BK="/sdcard/DEMONITY-boot-backup-$(date +%Y%m%d-%H%M%S).img"
+          say "Saving a backup of the current boot partition to:"
+          say "$BK"
+          dd if="$BOOT" of="$BK" bs=4096 2>/dev/null
+
+          say "Writing boot image..."
+          dd if="$IMG" of="$BOOT" bs=4096 2>/dev/null || stop_with "writing to the boot partition failed. Restore the backup above."
+          sync
+
+          say "Verifying..."
+          SUM1=$(md5sum < "$IMG" | cut -d' ' -f1)
+          SUM2=$(head -c "$ISIZE" "$BOOT" | md5sum | cut -d' ' -f1)
+          if [ "$SUM1" != "$SUM2" ]; then
+            say " "
+            say "Verification failed. Do not reboot."
+            say "Flash this package again or restore the backup above."
+            exit 1
+          fi
+
+          say " "
+          say "Boot image flashed and verified successfully."
+          say "Reboot the system, open your manager and enter your SuperKey."
+          exit 0
+          EOF
+          cat > "$T/README.txt" <<'EOF'
+          DEMONITY Boot Image Flasher
+          For APatch, FolkPatch and Aster users
+
+          This package writes a patched boot image to the boot partition and verifies the result.
+          A timestamped backup of the previous boot partition is saved to internal storage first.
+
+          Usage
+          1. Flash the DEMONITY Vanilla kernel package in recovery and boot Android.
+          2. Get the boot image: reboot to recovery, choose Backup, select only Boot and swipe to start.
+             The image is saved as boot.emmc.win in TWRP/BACKUPS/<device>/<date>/ on internal storage.
+          3. Copy boot.emmc.win out of that folder and rename it to boot.img.
+          4. Open boot.img with APatch, FolkPatch or Aster, patch it and choose your own SuperKey.
+             The patched image is written to the Download folder.
+          5. Rename the patched image to boot.img and add it to the root of this zip
+             (next to the META-INF folder) using a file manager that can edit archives.
+          6. Flash this zip in recovery, then reboot and enter your SuperKey in the manager.
+
+          Backup and restore
+          - This package saves DEMONITY-boot-backup-<date>-<time>.img to internal storage before writing.
+          - To restore, flash that file in recovery with Install > Install Image > Boot.
+          - Your own TWRP backup from step 2 can be restored with Restore > Boot.
+
+          Notes
+          - Only patch an image that has not been patched before.
+          - Keep the backups until the new setup is confirmed working.
+          - Unofficial build. Use at your own risk.
+          EOF
+          chmod 755 "$D/update-binary"
+          (cd "$T" && zip -qr9 "$GITHUB_WORKSPACE/flasher/DEMONITY-Flasher.zip" .)
+          ls -la flasher/
+
+      - name: 📤 Upload boot flasher template
+        if: matrix.variant == 'Vanilla'
+        uses: actions/upload-artifact@v7
+        with:
+          path: flasher/DEMONITY-Flasher.zip
           archive: false
           if-no-files-found: error
 
@@ -146,25 +526,65 @@ jobs:
           fi
           ZIP=$(ls build/DEMONITY_*.zip | head -1)
           MD5=$(md5sum "$ZIP" | cut -d' ' -f1)
+          SHA256=$(sha256sum "$ZIP" | cut -d' ' -f1)
           SIZE=$(du -h "$ZIP" | cut -f1)
           KVER=$(awk '/^VERSION =/{v=$3} /^PATCHLEVEL =/{p=$3} /^SUBLEVEL =/{s=$3} END{print v"."p"."s}' Makefile)
+          LINK_AP='<a href="https://t.me/APatch_nightly">APatch</a>'
+          LINK_FP='<a href="https://github.com/LyraVoid/FolkPatch/releases">FolkPatch</a>'
+          LINK_AS='<a href="https://github.com/LyraVoid/Aster/releases/latest">Aster</a>'
+          NOTE='Manager version must be equal to or newer than the kernel KernelSU version.'
           case "${{ matrix.variant }}" in
-            Vanilla)        ROOT="No root"; SUSFS="No" ;;
-            KSUNext-SUSFS)  ROOT="KernelSU-Next"; SUSFS="Yes" ;;
-            BakaSU-SUSFS)   ROOT="BakaSU"; SUSFS="Yes" ;;
-            XXKSU-SUSFS)    ROOT="XXKSU"; SUSFS="Yes" ;;
-            *)              ROOT="-"; SUSFS="-" ;;
+            Vanilla)
+              ROOT="None built in"; SUSFS="No"; MANAGER="-" ;;
+            KSUNext-SUSFS)
+              ROOT="KernelSU-Next"; SUSFS="Yes"
+              MANAGER='<a href="https://t.me/ksunext_ci">KernelSU-Next (CI builds)</a>' ;;
+            BakaSU-SUSFS)
+              ROOT="BakaSU"; SUSFS="Yes"
+              MANAGER='<a href="https://t.me/BakaSU_Grp/194821">BakaSU (CI builds)</a>' ;;
+            XXKSU-SUSFS)
+              ROOT="XXKSU"; SUSFS="Yes"
+              MANAGER='<a href="https://t.me/KernelSU_group/3234">KernelSU official (CI builds)</a>' ;;
+            MamboSU)
+              ROOT="MamboSU"; SUSFS="No"
+              MANAGER='<a href="https://t.me/WebsArch">MamboSU (CI builds)</a>' ;;
+            *)
+              ROOT="-"; SUSFS="-"; MANAGER="-" ;;
           esac
           BUILD_DATE=$(date -u +%Y-%m-%d)
-          CAPTION=$(printf '<b>DEMONITY Kernel %s</b>\n%s | %s\n\n<b>Linux:</b> %s\n<b>Base:</b> FloppyKernel\n<b>Root:</b> %s\n<b>SUSFS:</b> %s\n<b>Size:</b> %s\n<b>Date:</b> %s (UTC)\n<b>MD5:</b> <code>%s</code>\n\nUnofficial build. Flash at your own risk, back up boot first.\n\n<b>Source:</b> github.com/%s\n<b>Credits:</b> FloppyKernel by @Flopster101 (GPL-2.0)' \
-            "${{ inputs.version }}" "${{ inputs.device }}" "${{ matrix.variant }}" "$KVER" "$ROOT" "$SUSFS" "$SIZE" "$BUILD_DATE" "$MD5" "${{ github.repository }}")
+          CAPTION=$(printf '<b>DEMONITY Kernel %s</b>\n%s | %s | Linux %s\n<b>Root:</b> %s\n<b>SUSFS:</b> %s\n<b>Manager:</b> %s\n<b>Note:</b> %s\n<b>Size:</b> %s | <b>Date:</b> %s (UTC)\n<b>MD5:</b> <code>%s</code>\n<b>SHA256:</b> <code>%s</code>\n\n<b>Disclaimer:</b> Flash at your own risk, back up boot first.\n<b>Build:</b> Unofficial\n<b>Source:</b> <a href="https://github.com/%s">GitHub</a>\n<b>Credits:</b> <a href="https://github.com/FlopKernel-Series/flop_trinket-mi_kernel">FloppyKernel</a> by <a href="https://github.com/Flopster101">Flopster101</a> (GPL-2.0)' \
+            "${{ inputs.version }}" "${{ inputs.device }}" "${{ matrix.variant }}" "$KVER" "$ROOT" "$SUSFS" "$MANAGER" "$NOTE" "$SIZE" "$BUILD_DATE" "$MD5" "$SHA256" "${{ github.repository }}")
           THREAD=()
           if [ -n "$TG_THREAD" ]; then THREAD=(--form-string message_thread_id="$TG_THREAD"); fi
-          curl -sS --fail -o /dev/null \
-            --form-string chat_id="$TG_CHAT" "${THREAD[@]}" --form-string parse_mode=HTML \
-            -F document=@"$ZIP" --form-string caption="$CAPTION" \
-            "https://api.telegram.org/bot${TG_TOKEN}/sendDocument"
-          echo "✅ Sent to Telegram"
+          if [ "${{ matrix.variant }}" = "Vanilla" ]; then
+            FLASHER="flasher/DEMONITY-Flasher.zip"
+            ALBUM_CAPTION=$(printf '<b>DEMONITY Kernel %s</b>\n%s | %s | Linux %s\n<b>Root:</b> none built in\n<b>Patch with:</b> %s · %s · %s\n<b>Size:</b> %s | <b>Date:</b> %s (UTC)\n<b>MD5:</b> <code>%s</code>\n<b>SHA256:</b> <code>%s</code>\n\n<blockquote expandable><b>Root setup (optional)</b>\n1. Flash the kernel zip and boot Android.\n2. In recovery choose Backup, select only Boot. Copy boot.emmc.win from TWRP/BACKUPS and rename it to boot.img.\n3. Patch boot.img with APatch, FolkPatch or Aster and choose your SuperKey.\n4. Rename the patched image to boot.img and add it to the root of DEMONITY-Flasher.zip using a file manager.\n5. Flash DEMONITY-Flasher.zip in recovery, reboot and enter your SuperKey.\nThe flasher saves a backup of your current boot partition first.</blockquote>\n\n<b>Disclaimer:</b> Flash at your own risk.\n<b>Build:</b> Unofficial\n<b>Source:</b> <a href="https://github.com/%s">GitHub</a>\n<b>Credits:</b> <a href="https://github.com/FlopKernel-Series/flop_trinket-mi_kernel">FloppyKernel</a> by <a href="https://github.com/Flopster101">Flopster101</a> (GPL-2.0)' \
+              "${{ inputs.version }}" "${{ inputs.device }}" "${{ matrix.variant }}" "$KVER" "$LINK_AP" "$LINK_FP" "$LINK_AS" "$SIZE" "$BUILD_DATE" "$MD5" "$SHA256" "${{ github.repository }}")
+            MEDIA=$(CAP="$ALBUM_CAPTION" python3 -c 'import json,os;print(json.dumps([{"type":"document","media":"attach://kernel"},{"type":"document","media":"attach://flasher","caption":os.environ["CAP"],"parse_mode":"HTML"}]))')
+            if curl -sS --fail -o /dev/null \
+              --form-string chat_id="$TG_CHAT" "${THREAD[@]}" \
+              -F kernel=@"$ZIP" -F flasher=@"$FLASHER" --form-string media="$MEDIA" \
+              "https://api.telegram.org/bot${TG_TOKEN}/sendMediaGroup"; then
+              echo "✅ Kernel and flasher sent as one album"
+            else
+              echo "⚠️ Album failed, sending both zips separately"
+              curl -sS --fail -o /dev/null \
+                --form-string chat_id="$TG_CHAT" "${THREAD[@]}" --form-string parse_mode=HTML \
+                -F document=@"$ZIP" --form-string caption="$ALBUM_CAPTION" \
+                "https://api.telegram.org/bot${TG_TOKEN}/sendDocument"
+              curl -sS --fail -o /dev/null \
+                --form-string chat_id="$TG_CHAT" "${THREAD[@]}" \
+                -F document=@"$FLASHER" \
+                "https://api.telegram.org/bot${TG_TOKEN}/sendDocument"
+              echo "✅ Sent separately"
+            fi
+          else
+            curl -sS --fail -o /dev/null \
+              --form-string chat_id="$TG_CHAT" "${THREAD[@]}" --form-string parse_mode=HTML \
+              -F document=@"$ZIP" --form-string caption="$CAPTION" \
+              "https://api.telegram.org/bot${TG_TOKEN}/sendDocument"
+            echo "✅ Sent to Telegram"
+          fi
 
       - name: ❌ Notify Telegram on failure
         if: failure()
@@ -189,5 +609,4 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: log-${{ matrix.variant }}-${{ inputs.device }}
-         
           path: build.log
