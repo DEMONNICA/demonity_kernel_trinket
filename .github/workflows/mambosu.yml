@@ -1,129 +1,340 @@
-name: Inspect SukiSU Nova compatibility (no build)
+name: Build DEMONITY Kernel (SukiSU Nova experiment)
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        default: "v666.1"
+      device:
+        type: choice
+        default: "ginkgo"
+        options:
+          - ginkgo
+          - mitrinket
+          - laurel_sprout
 
 jobs:
-  inspect:
+  build:
+    name: 🚀 Build Kernel (BakaSU + SukiSU Nova)
     runs-on: ubuntu-22.04
-    timeout-minutes: 25
+    timeout-minutes: 360
     steps:
-      - uses: actions/checkout@v4
+      - name: 🧹 Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+          df -h /
+
+      - name: 📦 Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev ccache cpio \
+            zip curl git lz4 xz-utils python3 build-essential \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+          echo "✅ Dependencies installed"
+
+      - name: 🌟 Clone kernel source
+        uses: actions/checkout@v4
         with:
           ref: floppy-unity
           fetch-depth: 1
 
-      - name: Collect info
+      - name: ✨ Rename kernel to DEMONITY
         run: |
-          set +e
-          {
-            echo "##### 1. How this kernel source integrates the SukiSU/BakaSU variant"
-            git ls-tree HEAD drivers/ | grep -E "ksu|su_variants|suki|baka"
-            cat .gitmodules 2>/dev/null
-            grep -n -i -E "suki|baka|xxksu|ksunext|clone|subtree|submodule|setup" build/ckbuild.sh | head -80
-            echo "-- arch/arm64/configs/sukisu.config"
-            cat arch/arm64/configs/sukisu.config
-            echo "-- su_variants.Kconfig (suki part)"
-            grep -n -i -B2 -A15 "suki" drivers/su_variants.Kconfig | head -80
-            echo "-- kernel files guarded by CONFIG_KSU_SUKI or CONFIG_KSU_MANUAL_HOOK"
-            grep -rln -E "CONFIG_KSU_SUKI|CONFIG_KSU_MANUAL_HOOK" fs kernel security drivers/input include 2>/dev/null | head -30
-            echo "-- ksu_handle_* functions called by the kernel source"
-            grep -rhoE "ksu_handle_[a-z_0-9]+" fs kernel security drivers/input include 2>/dev/null | sort -u > /tmp/kernel_hooks.txt
-            cat /tmp/kernel_hooks.txt
-            echo
-            echo "##### 2. Candidate SukiSU Nova repositories"
-            for spec in "shumway66/SukiSU-Nova builtin-4.14" "SukiSU-Ultra/SukiSU-Ultra main"; do
-              repo=${spec% *}; branch=${spec#* }
-              echo "=== $repo ($branch)"
-              git clone --depth=1 --branch "$branch" "https://github.com/$repo" "/tmp/$(basename $repo)" 2>&1 | tail -3
-              d=/tmp/$(basename $repo)
-              git -C $d log -1 --format='%h %cd %s' --date=short
-              ls $d $d/kernel 2>/dev/null | head -60
-              grep -rn -E "EXPECTED_SIZE|EXPECTED_HASH|KSU_VERSION=|MANAGER_PACKAGE|com\.(sukisu|nova)" $d/kernel/Makefile $d/kernel/Kbuild 2>/dev/null | head -20
-              echo "-- hook functions provided/used by this driver:"
-              grep -rhoE "ksu_handle_[a-z_0-9]+" $d/kernel 2>/dev/null | sort -u > /tmp/driver_hooks.txt
-              cat /tmp/driver_hooks.txt
-              echo "-- used by the driver but NOT called anywhere in this kernel source:"
-              comm -13 /tmp/kernel_hooks.txt /tmp/driver_hooks.txt
-              echo "-- head of kernel/Kconfig:"
-              sed -n 1,60p $d/kernel/Kconfig 2>/dev/null
-            done
-            echo
-            echo "##### 3. Manager APK signatures"
-            python3 - << 'PY'
-          import json, struct, hashlib, urllib.request
+          grep -rIl "LOCALVERSION" build arch/arm64/configs 2>/dev/null | xargs -r sed -i '/LOCALVERSION/ s/Floppy/DEMONITY/g'
+          grep -rIl -- "-Floppy-" build 2>/dev/null | xargs -r sed -i 's/-Floppy-/-DEMONITY-/g'
+          sed -i 's/^FK_VER=.*/FK_VER="${{ inputs.version }}"/' build/ckbuild.sh
+          echo "✅ Kernel renamed to DEMONITY ${{ inputs.version }}"
 
-          def u32(b, o):
-              return struct.unpack('<I', b[o:o + 4])[0]
+      - name: 🎁 Use custom AnyKernel3 installer
+        run: |
+          NEW="https://github.com/DEMONNICA/AnyKernel3-trinket"
+          sed -i "s#^AK3_URL=.*#AK3_URL=\"$NEW\"#" build/ckbuild.sh
+          grep -rIl "AnyKernel3" build 2>/dev/null | xargs -r sed -i \
+            -e "s#https://github.com/Flopster101/AnyKernel3[A-Za-z0-9._-]*#$NEW#g" \
+            -e "s#https://github.com/FlopKernel-Series/AnyKernel3-trinket#$NEW#g"
+          echo "✅ Installer set"
 
-          def first_cert(path):
-              data = open(path, 'rb').read()
-              eocd = data.rfind(b'PK\x05\x06')
-              cd_off = struct.unpack('<I', data[eocd + 16:eocd + 20])[0]
-              if data[cd_off - 16:cd_off] != b'APK Sig Block 42':
-                  return None
-              size2 = struct.unpack('<Q', data[cd_off - 24:cd_off - 16])[0]
-              pos = cd_off - size2 - 8 + 8
-              end = cd_off - 24
-              pairs = {}
-              while pos < end:
-                  ln = struct.unpack('<Q', data[pos:pos + 8])[0]
-                  pid = struct.unpack('<I', data[pos + 8:pos + 12])[0]
-                  pairs[pid] = data[pos + 12:pos + 8 + ln]
-                  pos += 8 + ln
-              for sid in (0xf05368c0, 0x7109871a):
-                  if sid in pairs:
-                      val = pairs[sid]
-                      o = 4
-                      sl = u32(val, o)
-                      o += 4
-                      signer = val[o:o + sl]
-                      sdl = u32(signer, 0)
-                      sd = signer[4:4 + sdl]
-                      dl = u32(sd, 0)
-                      o = 4 + dl
-                      cl = u32(sd, o)
-                      certs = sd[o + 4:o + 4 + cl]
-                      c1 = u32(certs, 0)
-                      return certs[4:4 + c1]
-              return None
-
-          def get(url):
-              req = urllib.request.Request(url, headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'inspect'})
-              return json.load(urllib.request.urlopen(req, timeout=30))
-
-          names = []
-          try:
-              res = get('https://api.github.com/search/repositories?q=sukisu+nova&per_page=10')
-              for r in res.get('items', []):
-                  print('found:', r['full_name'], '|', r.get('default_branch'), '|', r.get('pushed_at'), '|', (r.get('description') or '')[:80])
-                  if 'nova' in r['full_name'].lower():
-                      names.append(r['full_name'])
-          except Exception as e:
-              print('repository search failed:', e)
-
-          for name in names[:3] + ['SukiSU-Ultra/SukiSU-Ultra']:
-              print('==', name)
-              try:
-                  rels = get('https://api.github.com/repos/%s/releases?per_page=3' % name)
-                  apks = [(r.get('tag_name'), a) for r in rels for a in r.get('assets', []) if a['name'].endswith('.apk')]
-                  print('apk assets:', [(t, a['name']) for t, a in apks][:6])
-                  for tag, a in apks[:2]:
-                      dst = '/tmp/' + a['name']
-                      urllib.request.urlretrieve(a['browser_download_url'], dst)
-                      cert = first_cert(dst)
-                      if cert:
-                          print(tag, a['name'], '| size 0x%04x | sha256 %s' % (len(cert), hashlib.sha256(cert).hexdigest()))
-                      else:
-                          print(tag, a['name'], '| could not parse the signing block')
-              except Exception as e:
-                  print('failed:', e)
+      - name: 🪪 Trust SukiSU Nova manager signature
+        env:
+          NOVA_SIZE: "0x35c"
+          NOVA_HASH: 947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef
+        run: |
+          set -e
+          F=$(find drivers/sukisu -name apk_sign.c | head -1)
+          test -n "$F"
+          echo "File: $F"
+          grep -n -E "check_v2_signature|apk_sign_keys|is_manager_apk|EXPECTED_|MULTI_MANAGER" "$F" | head -60
+          python3 - "$F" << 'PY'
+          import os, re, sys
+          p = sys.argv[1]
+          size = os.environ['NOVA_SIZE']
+          digest = os.environ['NOVA_HASH']
+          s = open(p, encoding='utf-8').read()
+          if digest in s:
+              print('Nova signature already present, nothing to patch')
+              sys.exit(0)
+          array = re.search(r'(apk_sign_keys\s*\[\s*\]\s*=\s*\{)(.*?)\n\s*\};', s, re.S)
+          if array and re.search(r'\{\s*[A-Za-z0-9_]*SIZE[A-Za-z0-9_]*\s*,\s*[A-Za-z0-9_]*HASH[A-Za-z0-9_]*\s*\}', array.group(2)):
+              add = '\n\t{%s, "%s"},' % (size, digest)
+              s = s[:array.end(1)] + add + s[array.end(1):]
+              print('patched: key table')
+          else:
+              sig = re.search(r'check_v2_signature\(char \*path,\s*unsigned(?: int)? expected_size,\s*const char \*expected_sha256\)', s)
+              pat = re.compile(r'^([ \t]*)(if \(|return )check_v2_signature\(path, EXPECTED_SIZE, EXPECTED_HASH\)', re.M)
+              found = pat.findall(s)
+              if not sig or len(found) != 1:
+                  sys.exit('Unsupported apk_sign.c layout (key table: %s, signature function: %s, direct calls: %d)' % (bool(array), bool(sig), len(found)))
+              ind = found[0][0]
+              add = '%sif (check_v2_signature(path, %s, "%s"))\n%s\treturn true;\n' % (ind, size, digest, ind)
+              s = pat.sub(lambda m: add + m.group(0), s, count=1)
+              print('patched: direct signature check')
+          open(p, 'w', encoding='utf-8').write(s)
           PY
-          } > report.txt 2>&1
-          wc -l report.txt
+          git diff -- drivers/sukisu | head -40
+          grep -q "$NOVA_HASH" "$F"
+          grep -n 'CK_TYPE' build/ckbuild.sh | head -10
+          if grep -q 'CK_TYPE_SHORT="BK"' build/ckbuild.sh; then
+            sed -i 's/CK_TYPE_SHORT="BK"/CK_TYPE_SHORT="BKN"/' build/ckbuild.sh
+          else
+            echo "WARN: CK_TYPE_SHORT not renamed"
+          fi
+          sed -i 's/CK_TYPE="BakaSU[^"]*"/CK_TYPE="BakaSU-Nova"/' build/ckbuild.sh
+          echo "✅ SukiSU Nova manager signature added to the BakaSU driver"
 
-      - name: Upload report
-        uses: actions/upload-artifact@v4
+      - name: 🔨 Build kernel (ckbuild.sh)
+        run: |
+          echo 0 > ../chat
+          echo 0 > ../chat_test
+          echo 0 > ../bot_token
+
+          export KBUILD_BUILD_USER=DEMONITY
+          export KBUILD_BUILD_HOST=DEMONITY-CI
+
+          chmod +x build/ckbuild.sh
+          for attempt in 1 2 3; do
+            rm -f build/*.zip
+            bash build/ckbuild.sh "${{ inputs.device }}" s 2>&1 | tee build.log || true
+            if ls build/*.zip >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$attempt" -lt 3 ] && grep -qE "not in gzip format|Error is not recoverable" build.log; then
+              echo "🔁 Toolchain download failed, retrying (attempt $attempt)..."
+              rm -rf ../toolchains
+              sleep 20
+            else
+              break
+            fi
+          done
+          ls -la build/*.zip
+          echo "✅ Build finished"
+
+      - name: 🔎 Verify SukiSU Nova signature in the kernel
+        env:
+          NOVA_HASH: 947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef
+        run: |
+          CFG=$(find out -maxdepth 2 -name .config | head -1)
+          test -n "$CFG"
+          grep -E '^CONFIG_KSU' "$CFG"
+          grep -q '^CONFIG_KSU=y' "$CFG"
+          grep -q '^CONFIG_KSU_SUKI=y' "$CFG"
+          if [ -f out/vmlinux ]; then
+            echo "Nova hash occurrences in vmlinux: $(grep -c -a "$NOVA_HASH" out/vmlinux)"
+            grep -q -a "$NOVA_HASH" out/vmlinux
+          fi
+          echo "✅ Kernel trusts the SukiSU Nova manager"
+
+      - name: 🏷️ Rename zip to DEMONITY
+        run: |
+          for f in build/Floppy_*.zip; do
+            mv "$f" "build/$(basename "$f" | sed 's/^Floppy_/DEMONITY_/')"
+          done
+          ls -la build/*.zip
+
+      - name: ✨ Tidy installer messages (DEMONITY)
+        continue-on-error: true
+        run: |
+          python3 - << 'PYEOF'
+          import glob, re, sys, zipfile, os
+
+          ZIPS = glob.glob(sys.argv[1] if len(sys.argv) > 1 else 'build/DEMONITY_*.zip')
+
+          TEMPLATE = r'''### AnyKernel3 Ramdisk Mod Script
+          ## osm0sis @ xda-developers
+
+          @@PROPERTIES@@
+
+          boot_attributes() {
+          set_perm_recursive 0 0 755 644 $RAMDISK/*;
+          set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
+          }
+
+          BLOCK=/dev/block/by-name/boot;
+          IS_SLOT_DEVICE=0;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
+          NO_BLOCK_DISPLAY=1;
+
+          . tools/ak3-core.sh;
+
+          split_boot;
+
+          ui_print "Checking your ROM...";
+
+          do_patch=1;
+          if [ ! -e /vendor/etc/fstab.qcom ]; then
+            if [ -e /dev/block/by-name/vendor ]; then
+              mount /dev/block/by-name/vendor /vendor
+              if [ $? -ne 0 ]; then
+                do_patch=0
+              fi
+            else
+              mount /vendor
+              if [ $? -ne 0 ]; then
+                do_patch=0
+              fi
+            fi
+          fi
+
+          if [ $do_patch -eq 1 ]; then
+            if grep "first_stage_mount" /vendor/etc/fstab.qcom | grep -E -q '(/system|/vendor)'; then
+              ui_print "  Init type     : two-stage (cmdline patched)"
+              patch_cmdline "tsinit" "tsinit"
+            else
+              ui_print "  Init type     : legacy (no patch needed)"
+            fi
+          else
+            ui_print "  Init type     : unknown (vendor not mounted, patch skipped)"
+          fi
+
+          cache_mounted=0;
+          if mountpoint -q /cache 2>/dev/null; then
+            cache_mounted=1;
+          else
+            if mount /cache 2>/dev/null; then
+              cache_mounted=1;
+            fi
+          fi
+
+          fk_feat_legacy_timestamp=0
+          if [ "$cache_mounted" -eq 1 ] && [ -f /cache/fk_feat ]; then
+            if grep -q "no_init_protection" /cache/fk_feat 2>/dev/null; then
+              ui_print "  Feature       : kill init protection (restored)"
+              patch_cmdline "no_init_protection" "no_init_protection=1"
+            fi
+            if grep -q "legacy_timestamp_source" /cache/fk_feat 2>/dev/null; then
+              ui_print "  Feature       : legacy timestamp source (restored)"
+              patch_cmdline "legacy_timestamp_source" "legacy_timestamp_source=1"
+              fk_feat_legacy_timestamp=1
+            fi
+            if grep -q "uname_bpf_spoof" /cache/fk_feat 2>/dev/null; then
+              ui_print "  Feature       : Linux version spoofing for BPF (restored)"
+              patch_cmdline "uname_bpf_spoof" "uname_bpf_spoof=1"
+            fi
+            if grep -q "no_msm_perf_boost" /cache/fk_feat 2>/dev/null; then
+              ui_print "  Feature       : disable MSM performance boost (restored)"
+              patch_cmdline "no_msm_perf_boost" "no_msm_perf_boost=1"
+            fi
+            if grep -q "warm_reboot" /cache/fk_feat 2>/dev/null; then
+              ui_print "  Feature       : forced warm reboot (restored)"
+              patch_cmdline "warm_reboot" "warm_reboot=1"
+            fi
+          fi
+
+          if [ -f /vendor/build.prop ]; then
+            if grep -q -E 'MINT|mintdevice' /vendor/build.prop; then
+              ui_print "  Note          : HyperMINT ROM detected, you might need the BpfSpoof patch"
+            fi
+          fi
+
+          if [ -f /vendor/bin/hw/android.hardware.ir-service.lineage ]; then
+            ui_print "  IR HAL        : LIRC (Lineage)"
+          else
+            ui_print "  IR HAL        : legacy spidev (patched)"
+            patch_cmdline "legacy_ir_hal" "legacy_ir_hal=1"
+          fi
+
+          if [ "$fk_feat_legacy_timestamp" -eq 0 ]; then
+            android_ver=$(file_getprop /system/build.prop ro.build.version.release)
+            android_ver=${android_ver%%.*}
+            if [ "$android_ver" -le 11 ] 2>/dev/null; then
+              patch_cmdline "legacy_timestamp_source" "legacy_timestamp_source=1"
+              ui_print "  Timestamp fix : enabled (Android 11 or lower)"
+            else
+              patch_cmdline "legacy_timestamp_source" "legacy_timestamp_source=0"
+              ui_print "  Timestamp fix : not needed"
+            fi
+          fi
+
+          ui_print " ";
+          ui_print "Flashing kernel...";
+          ui_print "  Boot partition : $BLOCK";
+          flash_boot;
+          ui_print "  DTBO           : flashing...";
+          flash_dtbo;
+          '''
+
+          UB = [
+           ('  ui_print "Checking device...";\n', '  ui_print "Checking your device...";\n'),
+           ('        ui_print "$testname" " ";\n', '        ui_print "  Device        : $testname";\n'),
+           ('  ui_print "Checking Android version...";\n', ''),
+           ('    ui_print "$android_ver" " ";\n', '    ui_print "  Android       : $android_ver" " ";\n'),
+           ('ui_print "Installing...";\n', ''),
+           ('ui_print " " "Done!";', 'ui_print " " "Done! Reboot system to start using DEMONITY.";'),
+          ]
+          CORE = [
+           ('ui_print " " "Splitting Image.gz-dtb into Image.gz + dtb...";', 'ui_print "  Splitting Image.gz-dtb into Image.gz + dtb...";'),
+           ('ui_print " " "Split successful";', 'ui_print "  Split successful";'),
+           ('ui_print " " "Using combined Image.gz-dtb for header v$HEADER_VER"', 'ui_print "  Using combined Image.gz-dtb for header v$HEADER_VER"'),
+           ('ui_print " " "Using separate Image.gz + dtb for header v2"', 'ui_print "  Using separate Image.gz + dtb for header v2"'),
+           ('ui_print " " "Using auto-detected kernel for header v$HEADER_VER"', 'ui_print "  Using auto-detected kernel for header v$HEADER_VER"'),
+          ]
+
+          def apply(name, text, edits):
+              for old, new in edits:
+                  if text.count(old) == 1:
+                      text = text.replace(old, new)
+                  else:
+                      print(f'WARN: pattern not found or not unique in {name}, skipped: {old.strip()[:60]}')
+              return text
+
+          if not ZIPS:
+              print('WARN: DEMONITY zip not found, step skipped'); sys.exit(0)
+
+          for z in ZIPS:
+              tmp = z + '.tmp'
+              with zipfile.ZipFile(z) as zin, zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as zout:
+                  for info in zin.infolist():
+                      data = zin.read(info.filename)
+                      n = info.filename
+                      try:
+                          if n == 'META-INF/com/google/android/update-binary':
+                              data = apply(n, data.decode(), UB).encode()
+                          elif n == 'tools/ak3-core.sh':
+                              data = apply(n, data.decode(), CORE).encode()
+                          elif n == 'anykernel.sh':
+                              orig = data.decode()
+                              m = re.search(r"properties\(\) \{ '.*?'; \} # end properties", orig, re.S)
+                              if m:
+                                  data = TEMPLATE.replace('@@PROPERTIES@@', m.group(0).replace(' # end properties', '').replace('DEMONITYKernel', 'FloppyKernel')).encode()
+                              else:
+                                  print('WARN: properties block not found, anykernel.sh skipped')
+                      except Exception as e:
+                          print(f'WARN: failed to process {n}: {e}')
+                      zout.writestr(info, data, compress_type=info.compress_type)
+              os.replace(tmp, z)
+              print('OK: installer messages tidied in', os.path.basename(z))
+          PYEOF
+
+      - name: 📤 Upload kernel zip
+        uses: actions/upload-artifact@v7
         with:
-          name: sukisu-nova-report
-          path: report.txt
+          path: build/DEMONITY_*.zip
+          archive: false
+          if-no-files-found: error
+
+      - name: 📝 Upload build log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: log-Nova-${{ inputs.device }}
+          path: build.log
