@@ -638,7 +638,7 @@ jobs:
           if-no-files-found: error
 
       - name: 📨 Send to Telegram
-        if: success() && matrix.variant != 'KowSU'
+        if: success()
         continue-on-error: true
         env:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -716,7 +716,7 @@ jobs:
           fi
 
       - name: ❌ Notify Telegram on failure
-        if: failure() && matrix.variant != 'KowSU'
+        if: failure()
         env:
           TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
