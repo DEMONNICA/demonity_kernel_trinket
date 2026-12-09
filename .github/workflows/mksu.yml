@@ -1,0 +1,74 @@
+name: Inspect MKSU compatibility (no build)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: floppy-unity
+          fetch-depth: 1
+
+      - name: Collect info
+        run: |
+          set +e
+          M=/tmp/mksu
+          {
+            echo "##### 1. MKSU repository"
+            git clone --depth=1 https://github.com/zeroedx/MKSU $M 2>&1 | tail -2
+            git -C $M log -1 --format='%h %cd %s' --date=short
+            git -C $M ls-remote --heads https://github.com/zeroedx/MKSU | head -20
+            ls $M $M/kernel
+            echo "-- workflows:"
+            ls $M/.github/workflows
+            echo "-- mentions of kernel versions / non-GKI:"
+            grep -rn -i -E "non-?gki|legacy|4\.14|4\.19|5\.4|min.*kernel|kernel version" $M/README.md $M/docs $M/.github $M/kernel 2>/dev/null | head -60
+            echo "-- KERNEL_VERSION guards in kernel code:"
+            grep -rhoE "KERNEL_VERSION\([0-9]+, *[0-9]+, *[0-9]+\)" $M/kernel | sort | uniq -c | sort -k2 -V | head -30
+            echo "-- hook mechanism (files using syscall tables, kprobes, tracepoints, anon inodes):"
+            grep -rln -E "syscall_fn_t|sys_call_table|register_kprobe|tracepoint|anon_inode_getfd" $M/kernel | head -20
+            grep -rn "syscall_fn_t" $M/kernel | head -10
+            echo "-- kernel/Kconfig:"
+            sed -n 1,90p $M/kernel/Kconfig
+            echo "-- expected manager signature, version, package:"
+            grep -n -E "EXPECTED_SIZE|EXPECTED_HASH|KSU_VERSION|PACKAGE|MANAGER" $M/kernel/Kbuild $M/kernel/Makefile 2>/dev/null | head -30
+            echo
+            echo "##### 2. Kernel hooks: this kernel source vs MKSU"
+            grep -rhoE "ksu_handle_[a-z_0-9]+" fs kernel security drivers/input include 2>/dev/null | sort -u > /tmp/kernel_hooks.txt
+            grep -rhoE "ksu_handle_[a-z_0-9]+" $M/kernel | sort -u > /tmp/mksu_hooks.txt
+            echo "-- called by this kernel source:"
+            cat /tmp/kernel_hooks.txt
+            echo "-- referenced by MKSU:"
+            cat /tmp/mksu_hooks.txt
+            echo "-- called by this kernel but not referenced by MKSU (link errors if the driver were swapped):"
+            comm -23 /tmp/kernel_hooks.txt /tmp/mksu_hooks.txt
+            echo "-- referenced by MKSU but not called by this kernel:"
+            comm -13 /tmp/kernel_hooks.txt /tmp/mksu_hooks.txt
+            echo
+            echo "##### 3. IOCTL protocol: MKSU vs the XXKSU driver in this kernel"
+            grep -rhoE "KSU_IOCTL_[A-Z_0-9]+" $M/uapi $M/kernel 2>/dev/null | sort -u > /tmp/mk_ioctl.txt
+            grep -rhoE "KSU_IOCTL_[A-Z_0-9]+" drivers/xxksu 2>/dev/null | sort -u > /tmp/xx_ioctl.txt
+            echo "counts: MKSU $(wc -l < /tmp/mk_ioctl.txt), XXKSU $(wc -l < /tmp/xx_ioctl.txt)"
+            echo "-- used by MKSU but missing in the XXKSU driver:"
+            comm -23 /tmp/mk_ioctl.txt /tmp/xx_ioctl.txt
+            echo "-- present in the XXKSU driver but not in MKSU:"
+            comm -13 /tmp/mk_ioctl.txt /tmp/xx_ioctl.txt
+            echo "-- install magic values:"
+            grep -rhE "define +KSU_INSTALL_MAGIC[12]" $M/uapi $M/kernel 2>/dev/null | sort -u
+            echo "(XXKSU)"
+            grep -rhE "define +KSU_INSTALL_MAGIC[12]" drivers/xxksu 2>/dev/null | sort -u
+            echo
+            echo "##### 4. XXKSU driver layout in this kernel (for reference)"
+            ls drivers/xxksu/kernel | head -40
+          } > report.txt 2>&1
+          wc -l report.txt
+
+      - name: Upload report
+        uses: actions/upload-artifact@v4
+        with:
+          name: mksu-report
+          path: report.txt
