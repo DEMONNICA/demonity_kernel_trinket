@@ -309,6 +309,7 @@ jobs:
 
       - name: ✨ Tidy installer messages (DEMONITY)
         continue-on-error: true
+        if: false
         run: |
           python3 - << 'PYEOF'
           import glob, re, sys, zipfile, os
@@ -655,7 +656,7 @@ jobs:
           KVER=$(awk '/^VERSION =/{v=$3} /^PATCHLEVEL =/{p=$3} /^SUBLEVEL =/{s=$3} END{print v"."p"."s}' Makefile)
           LINK_AP='<a href="https://t.me/APatch_nightly">APatch</a>'
           LINK_FP='<a href="https://github.com/LyraVoid/FolkPatch/releases">FolkPatch</a>'
-          LINK_AS='<a href="https://github.com/LyraVoid/Aster/releases/latest">Aster</a>'
+          LINK_AS='<a href="https://github.com/LyraVoid/Aster/releases">Aster</a>'
           case "${{ matrix.variant }}" in
             Vanilla)
               ROOT="None built in"; SUSFS="No"; MANAGER="-" ;;
