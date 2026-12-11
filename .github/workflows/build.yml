@@ -49,6 +49,7 @@ jobs:
     timeout-minutes: 360
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         variant: ${{ fromJSON(needs.prep.outputs.matrix) }}
     steps:
@@ -191,6 +192,10 @@ jobs:
           export KBUILD_BUILD_USER=DEMONITY
           export KBUILD_BUILD_HOST=DEMONITY-CI
 
+          # Matikan upload log ke 0x0.st (sering hang belasan menit)
+          sed -i 's/^LOG_UPLOAD=.*/LOG_UPLOAD=0/' build/ckbuild.sh
+          grep -n '^LOG_UPLOAD=' build/ckbuild.sh || true
+
           case "${{ matrix.variant }}" in
             Vanilla)        ARG="" ;;
             KSUNext-SUSFS)  ARG="k" ;;
@@ -202,16 +207,17 @@ jobs:
           esac
 
           chmod +x build/ckbuild.sh
-          for attempt in 1 2 3; do
+          sleep $((RANDOM % 45))
+          for attempt in 1 2 3 4; do
             rm -f build/*.zip
             bash build/ckbuild.sh "${{ inputs.device }}" $ARG 2>&1 | tee build.log || true
             if ls build/*.zip >/dev/null 2>&1; then
               break
             fi
-            if [ "$attempt" -lt 3 ] && grep -qE "not in gzip format|Error is not recoverable" build.log; then
+            if [ "$attempt" -lt 4 ] && grep -qE "not in gzip format|Error is not recoverable|ld.lld: not found" build.log; then
               echo "🔁 Toolchain download failed, retrying (attempt $attempt)..."
               rm -rf ../toolchains
-              sleep 20
+              sleep $((20 + RANDOM % 40))
             else
               break
             fi
